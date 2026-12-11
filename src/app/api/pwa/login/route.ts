@@ -31,6 +31,13 @@ export async function POST(req: NextRequest) {
       ? ({ status: "ok", session: stored } as const)
       : await loginEmaktab(login, password);
     if (result.status !== "ok") {
+      // 🔐 Tasdiqlash (2FA) so'ralayotgan bo'lsa — UI rasmiy bot havolasini ko'rsatadi.
+      if (result.status === "error" && result.code === "2fa") {
+        return NextResponse.json(
+          { ok: false, needs2fa: true, botUrl: result.botUrl, error: result.message },
+          { status: 409 },
+        );
+      }
       return NextResponse.json(
         { ok: false, error: result.message || "Login yoki parol noto'g'ri" },
         { status: 401 },

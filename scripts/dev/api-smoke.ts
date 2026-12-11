@@ -81,6 +81,14 @@ const { saveAccount } = await import("../../src/lib/pwa");
 // Har bir test guruhi oldidan keshni tozalaymiz — stub javoblari pog'ona-pog'ona.
 const { invalidateActivationCaches } = await import("../../src/lib/pwa-activation");
 
+const accountLoginRoute = await import("../../src/app/api/pwa/account/login/route");
+const accountBindRoute = await import("../../src/app/api/pwa/account/bind/route");
+const accountStatusRoute = await import("../../src/app/api/pwa/account/status/route");
+const meRoute = await import("../../src/app/api/pwa/me/route");
+const ownerLoginRoute = await import("../../src/app/api/owner/login/route");
+const ownerAccountsRoute = await import("../../src/app/api/owner/accounts/route");
+const userAccountsMod = await import("../../src/lib/user-accounts");
+
 const rosterRoute = await import("../../src/app/api/pwa/activate/roster/route");
 const memberRoute = await import("../../src/app/api/pwa/activate/member/route");
 const runRoute = await import("../../src/app/api/pwa/activate/run/route");
@@ -93,8 +101,10 @@ const TEACHER_SESSION = {
   group: "-",
 };
 
-function makeReq(url: string, body?: unknown): Request {
-  const sid = encodeURIComponent(encryptSecret(JSON.stringify({ ...TEACHER_SESSION, exp: Date.now() + 60000 })));
+function makeReq(url: string, body?: unknown, session?: Record<string, unknown>): Request {
+  const sid = encodeURIComponent(
+    encryptSecret(JSON.stringify({ ...(session ?? TEACHER_SESSION), exp: Date.now() + 60000 })),
+  );
   const req = new Request(`http://localhost${url}`, {
     method: body === undefined ? "GET" : "POST",
     headers: { "content-type": "application/json", cookie: `${PWA_SESSION_COOKIE}=${sid}` },
@@ -299,6 +309,190 @@ console.log("\n4) Himoya: sessiyasiz so'rov");
   ok(res.status === 401, "sessiyasiz — 401");
   const res2 = await runRoute.POST(new Request("http://localhost/api/pwa/activate/run", { method: "POST" }) as never);
   ok(res2.status === 401, "sessiyasiz run — 401");
+}
+
+// --- 5) 🔑 EGA YARATGAN HISOBLAR ---
+console.log("\n5) Ega paneli — login/parol generatsiyasi");
+{
+  // Maxfiy login/parol/2FA — test uchun vaqtincha muhit o'zgaruvchisi orqali emas,
+  // hash solishtiruvchi haqiqiy funksiya bilan (hashes kodda).
+  // Ega cookie'sini to'g'ridan-to'g'ri yozamiz (login route'ini alohida test qilamiz).
+  const ownerMod = await import("../../src/lib/owner-session");
+
+  // 5.1 Parolsiz kirish — 401
+  const noAuth = await ownerAccountsRoute.GET(new Request("http://localhost/api/owner/accounts") as never);
+  ok(noAuth.status === 401, "ega paneli: cookie'siz — 401");
+
+  // 5.2 Hisob yaratish
+  const created = await userAccountsMod.createAccount({ fullName: "Aliyev Aziz", role: "teacher" });
+  ok(created.ok === true, "hisob yaratildi", created);
+  if (created.ok) {
+    ok(/^[a-z]+\.[a-z0-9]{4}$/.test(created.account.login), "login formati: familiya.4belgi", created.account.login);
+    ok(/^[a-z0-9]{4}-[a-z0-9]{4}$/.test(created.password), "parol formati: xxxx-xxxx", created.password);
+    const row = DB.user_accounts.find((r) => r.login === created.account.login);
+    ok(Boolean(row), "bazaga yozildi");
+    ok(String(row?.password_enc) !== created.password, "parol OCHIQ saqlanmagan");
+    ok(decryptSecret(String(row?.password_enc)) === created.password, "parol AES-256 bilan shifrlangan");
+  }
+
+  // 5.3 Parol bilan kirish — darhol to'liq sessiya
+  const good = await accountLoginRoute.POST(
+    makeReq("/api/pwa/account/login", { login: created.ok ? created.account.login : "", password: "wrong" }) as never,
+  );
+  ok(good.status === 401, "noto'g'ri parol — 401", await good.json());
+
+  const ok2 = await accountLoginRoute.POST(
+    makeReq("/api/pwa/account/login", { login: created.ok ? created.account.login : "", password: created.ok ? created.password : "" }) as never,
+  );
+  const okJson = (await ok2.json()) as Record<string, unknown>;
+  ok(ok2.status === 200 && okJson.ok === true && okJson.needsBind === true, "bog'lanmagan hisob → bind", okJson);
+  ok(JSON.stringify(okJson).length > 0 && !JSON.stringify(okJson).includes(created.ok ? created.password : "x"), "javobda parol yo'q");
+
+  // 5.4 Takroriy login — band
+  const dup = await userAccountsMod.createAccount({ fullName: "Boshqa Ism", login: created.ok ? created.account.login : "" });
+  ok(dup.ok === false, "band login rad etiladi", dup);
+
+  // 5.5 Parolni yangilash
+  if (created.ok) {
+    const rot = await userAccountsMod.rotatePassword(created.account.id);
+    ok(rot.ok === true, "parol yangilandi");
+    if (rot.ok) {
+      const oldLogin = await accountLoginRoute.POST(
+        makeReq("/api/pwa/account/login", { login: created.account.login, password: created.password }) as never,
+      );
+      ok(oldLogin.status === 401, "eski parol endi ishlamaydi");
+      const newLogin = await accountLoginRoute.POST(
+        makeReq("/api/pwa/account/login", { login: created.account.login, password: rot.password }) as never,
+      );
+      const nj = (await newLogin.json()) as Record<string, unknown>;
+      ok(newLogin.status === 200 && nj.ok === true, "yangi parol bilan kirish — 200", nj);
+    }
+  }
+
+  // 5.6 Bekor qilish
+  if (created.ok) {
+    const rev = await userAccountsMod.revokeAccount(created.account.id);
+    ok(rev === true, "hisob bekor qilindi");
+    const afterRevoke = await accountLoginRoute.POST(
+      makeReq("/api/pwa/account/login", { login: created.account.login, password: "whatever" }) as never,
+    );
+    ok(afterRevoke.status === 401, "bekor qilingan hisob kirolmaydi", await afterRevoke.json());
+  }
+
+  void ownerMod;
+  void ownerLoginRoute;
+}
+
+// --- 6) 🔗 BIND + 2FA oqimi ---
+console.log("\n6) Bind + 2FA (tasdiqlash) oqimi");
+{
+  // 6.1 Bog'lanmagan hisob → bind sessiyasi bilan eMaktab login/parolini bog'lash
+  const acc = await userAccountsMod.createAccount({ fullName: "Ustoz Aliyev", role: "teacher" });
+  ok(acc.ok === true, "yangi hisob (bind uchun)", acc);
+  if (acc.ok) {
+    const bindSession = {
+      login: acc.account.login,
+      name: acc.account.fullName ?? acc.account.login,
+      role: "teacher",
+      school: "-",
+      group: "-",
+      accountId: acc.account.id,
+      accountLogin: acc.account.login,
+      activationOnly: true,
+      scope: "bind",
+    };
+
+    // Bind sessiyasida ma'lumot paneli yopiq
+    const gradeReq = makeReq("/api/pwa/data/grades", undefined, bindSession);
+    const gradeRoute = await import("../../src/app/api/pwa/data/grades/route");
+    const grades = await gradeRoute.GET(gradeReq as never);
+    ok(grades.status === 409, "bind sessiyasida ma'lumot paneli yopiq (409)");
+
+    // Xato parol → rad
+    const badBind = await accountBindRoute.POST(
+      makeReq("/api/pwa/account/bind", { login: "ali1", password: "wrong" }, bindSession) as never,
+    );
+    ok(badBind.status === 400, "bind: xato parol — 400");
+    const badJson = (await badBind.clone().json()) as Record<string, unknown>;
+    ok(String(badJson.error).includes("Login yoki parol xato"), "bind: 'Login yoki parol xato'");
+
+    // To'g'ri parol → to'liq sessiya
+    const goodBind = await accountBindRoute.POST(
+      makeReq("/api/pwa/account/bind", { login: "ustoz", password: "ustoz-pass" }, bindSession) as never,
+    );
+    const goodJson2 = (await goodBind.json()) as Record<string, unknown>;
+    ok(goodBind.status === 200 && goodJson2.ok === true, "bind: muvaffaqiyatli bog'landi", goodJson2);
+    const prof = goodJson2.profile as Record<string, unknown>;
+    ok(prof?.scope === "full" && prof?.activationOnly === true, "bind: sessiya to'liq + faqat faollashtirish");
+
+    const row = DB.user_accounts.find((r) => r.login === acc.account.login)!;
+    ok(String(row.emaktab_login) === "ustoz", "eMaktab logini hisobga bog'landi");
+    ok(decryptSecret(String(row.emaktab_password_enc)) === "ustoz-pass", "eMaktab paroli shifrlab saqlandi");
+
+    // 6.2 2FA: eMaktab tasdiqlashni so'raydi
+    emaktab.setNeeds2fa("ustoz");
+    const twofa = await accountStatusRoute.GET(
+      makeReq("/api/pwa/account/status", undefined, {
+        ...(goodJson2.profile as Record<string, unknown>),
+        exp: Date.now() + 60000,
+      }) as never,
+    );
+    const twofaJson = (await twofa.json()) as Record<string, unknown>;
+    ok(twofaJson.state === "pending", "2FA: holat 'pending'", twofaJson);
+    ok(String(twofaJson.botUrl) === "https://t.me/emaktab_auth_bot", "2FA: rasmiy bot havolasi beriladi");
+
+    // Bind'da 2FA → 409 + needs2fa (parol saqlanadi)
+    const acc2 = await userAccountsMod.createAccount({ fullName: "Ustoz Ikkinchi", role: "teacher" });
+    if (acc2.ok) {
+      const bind2fa = await accountBindRoute.POST(
+        makeReq(
+          "/api/pwa/account/bind",
+          { login: "ustoz", password: "ustoz-pass" },
+          {
+            login: acc2.account.login,
+            name: acc2.account.fullName ?? acc2.account.login,
+            role: "teacher",
+            school: "-",
+            group: "-",
+            accountId: acc2.account.id,
+            accountLogin: acc2.account.login,
+            activationOnly: true,
+            scope: "bind",
+          },
+        ) as never,
+      );
+      ok(bind2fa.status === 409, "bind: 2FA bo'lsa — 409");
+      const bind2faJson = (await bind2fa.json()) as Record<string, unknown>;
+      ok(bind2faJson.needs2fa === true, "bind: needs2fa bayrog'i");
+      ok(
+        decryptSecret(String(DB.user_accounts.find((r) => r.login === acc2.account.login)?.emaktab_password_enc)) ===
+          "ustoz-pass",
+        "bind: 2FA'dan keyin parol saqlanadi (tasdiqlangach ishlatiladi)",
+      );
+    }
+
+    // 6.3 Tasdiqlangandan keyin → "ok" va sessiya ochiladi
+    emaktab.setNeeds2fa("ustoz", false);
+    const statusOk = await accountStatusRoute.GET(
+      makeReq("/api/pwa/account/status", undefined, {
+        ...(goodJson2.profile as Record<string, unknown>),
+        exp: Date.now() + 60000,
+      }) as never,
+    );
+    const statusOkJson = (await statusOk.json()) as Record<string, unknown>;
+    ok(statusOkJson.state === "ok" && Boolean(statusOkJson.profile), "2FA tasdiqlangach — holat 'ok'", statusOkJson);
+
+    // 6.4 Bekor qilingan hisobning sessiyasi yaroqsiz (me → authed:false)
+    await userAccountsMod.revokeAccount(acc.account.id);
+    const meRevoked = await meRoute.GET(
+      makeReq("/api/pwa/me", undefined, {
+        ...(goodJson2.profile as Record<string, unknown>),
+        exp: Date.now() + 60000,
+      }) as never,
+    );
+    const meJson = (await meRevoked.json()) as Record<string, unknown>;
+    ok(meJson.authed === false, "bekor qilingan hisob sessiyasi yaroqsiz", meJson);
+  }
 }
 
 console.log(`\nNatija: ${passed} ta tekshiruv o'tdi`);

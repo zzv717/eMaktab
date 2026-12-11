@@ -1,0 +1,446 @@
+// 🔐 EGA PANELI — login+parol generatsiyasi (serverda) va hisoblar boshqaruvi.
+//
+// Faqat ega (maxfiy tizim login + parol + tasdiqlash kodi) kira oladi.
+// Ega odam uchun login+parol yaratadi va nusxa ko'chirib yuboradi.
+// Parol faqat YARATILGANDA ko'rsatiladi — keyin hech qachon qaytarilmaydi.
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { api } from "../app/api";
+
+type Account = {
+  id: number;
+  login: string;
+  fullName: string | null;
+  role: string;
+  activationOnly: boolean;
+  emaktabLogin: string | null;
+  hasEmaktab: boolean;
+  lastLoginAt: string | null;
+  createdAt: string;
+};
+
+type Created = { login: string; password: string; fullName: string | null };
+
+const card = "rounded-3xl bg-white p-5 shadow-[0_12px_36px_rgba(15,23,42,0.08)]";
+const input =
+  "w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-base outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100";
+const btn = "rounded-2xl px-4 py-2.5 text-sm font-semibold transition active:scale-[0.98] disabled:opacity-50";
+
+const ROLE_LABEL: Record<string, string> = {
+  teacher: "O'qituvchi 📖",
+  student: "O'quvchi 🎒",
+  parent: "Ota-ona 👪",
+};
+
+function fmtDate(iso: string | null): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  const p2 = (n: number) => String(n).padStart(2, "0");
+  return `${p2(d.getDate())}.${p2(d.getMonth() + 1)}.${d.getFullYear()} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+}
+
+export default function OwnerClient() {
+  // Kirish
+  const [authed, setAuthed] = useState<boolean | null>(null);
+  const [login, setLogin] = useState("");
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+
+  // Hisoblar
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [created, setCreated] = useState<Created | null>(null);
+
+  // Yangi hisob formasi
+  const [fName, setFName] = useState("");
+  const [fRole, setFRole] = useState("teacher");
+  const [fEmLogin, setFEmLogin] = useState("");
+  const [fEmPassword, setFEmPassword] = useState("");
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [verifyMsg, setVerifyMsg] = useState("");
+
+  const loadAccounts = useCallback(async () => {
+    const r = await api<{ ok: boolean; accounts?: Account[]; error?: string }>("/api/owner/accounts");
+    if (r.ok && r.accounts) setAccounts(r.accounts);
+    else if (r.error) setError(r.error);
+  }, []);
+
+  useEffect(() => {
+    (async () => {
+      const r = await api<{ ok: boolean; authed?: boolean }>("/api/owner/login");
+      setAuthed(Boolean(r.authed));
+      if (r.authed) await loadAccounts();
+    })();
+  }, [loadAccounts]);
+
+  const doLogin = async () => {
+    setBusy(true);
+    setError("");
+    const r = await api<{ ok: boolean; error?: string }>("/api/owner/login", { login, password, code }, "POST");
+    setBusy(false);
+    if (!r.ok) {
+      setError(r.error ?? "Kirish rad etildi");
+      return;
+    }
+    setPassword("");
+    setCode("");
+    setAuthed(true);
+    await loadAccounts();
+  };
+
+  const doCreate = async () => {
+    if (!fName.trim()) {
+      setError("Ism-familiyani kiriting");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    setVerifyMsg("");
+    const r = await api<{
+      ok: boolean;
+      error?: string;
+      account?: Account;
+      password?: string;
+      roleWarn?: string | null;
+    }>("/api/owner/accounts", {
+      action: "create",
+      fullName: fName.trim(),
+      role: fRole,
+      emaktabLogin: fEmLogin.trim() || undefined,
+      emaktabPassword: fEmPassword || undefined,
+    }, "POST");
+    setBusy(false);
+    if (!r.ok || !r.account || !r.password) {
+      setError(r.error ?? "Yaratib bo'lmadi");
+      return;
+    }
+    setCreated({ login: r.account.login, password: r.password, fullName: r.account.fullName });
+    setNotice(r.roleWarn ?? "✅ Hisob yaratildi — login va parolni nusxa ko'chirib yuboring.");
+    setFName("");
+    setFEmLogin("");
+    setFEmPassword("");
+    await loadAccounts();
+  };
+
+  const doRotate = async (id: number) => {
+    setBusy(true);
+    setError("");
+    const r = await api<{ ok: boolean; password?: string; error?: string }>(
+      "/api/owner/accounts",
+      { action: "rotate", id },
+      "POST",
+    );
+    setBusy(false);
+    const acc = accounts.find((a) => a.id === id);
+    if (!r.ok || !r.password) {
+      setError(r.error ?? "Yangilab bo'lmadi");
+      return;
+    }
+    setCreated({ login: acc?.login ?? "", password: r.password, fullName: acc?.fullName ?? null });
+    setNotice("🔁 Yangi parol yaratildi. Eskisi endi ishlamaydi.");
+    await loadAccounts();
+  };
+
+  const doRevoke = async (id: number) => {
+    if (!window.confirm("Bu hisobni bekor qilaylikmi? Uning kirishi darhol to'xtaydi.")) return;
+    setBusy(true);
+    setError("");
+    const r = await api<{ ok: boolean; error?: string }>("/api/owner/accounts", { action: "revoke", id }, "POST");
+    setBusy(false);
+    if (!r.ok) {
+      setError(r.error ?? "Bekor qilib bo'lmadi");
+      return;
+    }
+    setNotice("🗑 Hisob bekor qilindi");
+    await loadAccounts();
+  };
+
+  const doLogout = async () => {
+    await fetch("/api/owner/login", { method: "DELETE" });
+    setAuthed(false);
+    setAccounts([]);
+  };
+
+  const verifyEmaktab = async () => {
+    if (!fEmLogin.trim() || !fEmPassword) {
+      setVerifyMsg("Avval eMaktab login va parolini yozing");
+      return;
+    }
+    setVerifyBusy(true);
+    setVerifyMsg("");
+    const r = await api<{
+      ok: boolean;
+      role?: string;
+      fullName?: string;
+      error?: string;
+      needs2fa?: boolean;
+      botUrl?: string;
+    }>("/api/owner/accounts", {
+      action: "verify-emaktab",
+      emaktabLogin: fEmLogin.trim(),
+      emaktabPassword: fEmPassword,
+    }, "POST");
+    setVerifyBusy(false);
+    if (r.ok) {
+      setVerifyMsg(`✅ eMaktabda tekshirildi · ${r.fullName ?? ""} · rol: ${ROLE_LABEL[r.role ?? ""] ?? r.role}`);
+      return;
+    }
+    if (r.needs2fa) {
+      setVerifyMsg(
+        `⚠️ eMaktab hisobni tasdiqlashni so'rayapti. Rasmiy botga kirib telefon raqamini tasdiqlang: ${r.botUrl ?? "https://t.me/emaktab_auth_bot"} — keyin qayta tekshiring.`,
+      );
+      return;
+    }
+    setVerifyMsg(`❌ ${r.error ?? "Tekshirib bo'lmadi"}`);
+  };
+
+  const copy = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setNotice("📋 Nusxa ko'chirildi");
+    } catch {
+      setNotice("⚠️ Nusxa ko'chirib bo'lmadi — qo'lda ko'chiring");
+    }
+  };
+
+  // ------------------------------------------------------------------ UI
+
+  if (authed === null) {
+    return (
+      <main className="flex min-h-dvh items-center justify-center px-6">
+        <div className={card}>
+          <p className="text-center text-5xl">🔐</p>
+          <p className="mt-4 text-center text-slate-500">Yuklanmoqda…</p>
+        </div>
+      </main>
+    );
+  }
+
+  if (!authed) {
+    return (
+      <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center gap-4 px-4 py-8">
+        <div className="text-center">
+          <p className="text-4xl">🔐</p>
+          <h1 className="mt-2 text-2xl font-bold text-slate-900">Ega paneli</h1>
+          <p className="mt-1 text-sm text-slate-500">Maxfiy kirish — login, parol va tasdiqlash kodi</p>
+        </div>
+
+        {error && <p className="rounded-2xl bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}
+
+        <section className={`${card} space-y-3`}>
+          <input
+            className={input}
+            placeholder="Maxfiy login"
+            autoCapitalize="none"
+            autoCorrect="off"
+            value={login}
+            onChange={(e) => setLogin(e.target.value)}
+          />
+          <input
+            className={input}
+            type="password"
+            placeholder="Maxfiy parol"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          <input
+            className={input}
+            placeholder="Tasdiqlash kodi (2FA)"
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && login && password && code && !busy) void doLogin();
+            }}
+          />
+          <button
+            className={`${btn} w-full bg-teal-700 py-3 text-base text-white`}
+            disabled={busy || !login || !password || !code}
+            onClick={() => void doLogin()}
+          >
+            {busy ? "⏳ Tekshirilmoqda…" : "🔓 Kirish"}
+          </button>
+        </section>
+        <p className="text-center text-xs text-slate-400">
+          Bu sahifa faqat ega uchun. Hech kimga havola yubormang.
+        </p>
+      </main>
+    );
+  }
+
+  return (
+    <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col gap-4 px-4 py-8">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-xl font-bold text-slate-900">Ega paneli</h1>
+          <p className="text-xs text-slate-500">Login/parol generatsiyasi · hisoblar</p>
+        </div>
+        <button className={`${btn} border border-slate-200 text-slate-700`} onClick={() => void doLogout()}>
+          🚪 Chiqish
+        </button>
+      </div>
+
+      {error && <p className="rounded-2xl bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}
+      {notice && <p className="whitespace-pre-line rounded-2xl bg-emerald-50 p-3 text-sm text-emerald-700">{notice}</p>}
+
+      {created && (
+        <section className={`${card} border-2 border-teal-600`}>
+          <p className="font-semibold text-slate-900">🔑 Yangi kirish ma&apos;lumotlari</p>
+          <p className="mt-1 text-xs text-slate-500">
+            Parol faqat bir marta ko&apos;rinadi — hozir nusxa ko&apos;chirib, odamga yuboring.
+          </p>
+          <div className="mt-3 space-y-2 rounded-2xl bg-slate-50 p-3 text-sm">
+            <p className="flex items-center justify-between gap-3">
+              <span className="text-slate-500">👤 Ism</span>
+              <span className="font-medium text-slate-800">{created.fullName || "—"}</span>
+            </p>
+            <p className="flex items-center justify-between gap-3">
+              <span className="text-slate-500">🔐 Login</span>
+              <code className="break-all text-right font-semibold text-slate-900">{created.login}</code>
+            </p>
+            <p className="flex items-center justify-between gap-3">
+              <span className="text-slate-500">🔑 Parol</span>
+              <code className="break-all text-right font-semibold text-slate-900">{created.password}</code>
+            </p>
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <button
+              className={`${btn} bg-teal-700 text-white`}
+              onClick={() =>
+                void copy(
+                  `eMaktab ilovasi — kirish\n\nIsm: ${created.fullName ?? ""}\nLogin: ${created.login}\nParol: ${created.password}\n\nHavola: https://e-maktab-azizbek-9ad4.vercel.app/app`,
+                )
+              }
+            >
+              📋 Nusxa
+            </button>
+            <button className={`${btn} border border-slate-200 text-slate-700`} onClick={() => setCreated(null)}>
+              Yopish
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* Yangi hisob */}
+      <section className={card}>
+        <p className="font-semibold text-slate-900">➕ Yangi hisob yaratish</p>
+        <p className="mt-1 text-xs text-slate-500">
+          Login va parol <b>serverda</b> avtomatik yaratiladi. Odam shu juftlik bilan ilovaga kiradi va faqat 2 ta
+          tugmani ko&apos;radi.
+        </p>
+        <div className="mt-3 space-y-2.5">
+          <input
+            className={input}
+            placeholder="Ism-familiya (masalan: Aliyev Aziz)"
+            value={fName}
+            onChange={(e) => setFName(e.target.value)}
+            disabled={busy}
+          />
+          <select className={input} value={fRole} onChange={(e) => setFRole(e.target.value)} disabled={busy}>
+            <option value="teacher">O&apos;qituvchi 📖</option>
+            <option value="student">O&apos;quvchi 🎒</option>
+            <option value="parent">Ota-ona 👪</option>
+          </select>
+
+          <div className="rounded-2xl bg-slate-50 p-3">
+            <p className="text-xs font-semibold text-slate-600">
+              eMaktab hisobi (ixtiyoriy) — kiritilsa odam hech narsa yozmaydi
+            </p>
+            <input
+              className={`${input} mt-2 text-sm`}
+              placeholder="eMaktab login"
+              autoCapitalize="none"
+              value={fEmLogin}
+              onChange={(e) => setFEmLogin(e.target.value)}
+              disabled={busy || verifyBusy}
+            />
+            <input
+              className={`${input} mt-2 text-sm`}
+              type="password"
+              placeholder="eMaktab parol"
+              value={fEmPassword}
+              onChange={(e) => setFEmPassword(e.target.value)}
+              disabled={busy || verifyBusy}
+            />
+            <button
+              className={`${btn} mt-2 w-full border border-teal-600 text-teal-700`}
+              disabled={busy || verifyBusy || !fEmLogin || !fEmPassword}
+              onClick={() => void verifyEmaktab()}
+            >
+              {verifyBusy ? "⏳ Tekshirilmoqda…" : "🔎 eMaktabda tekshirish"}
+            </button>
+            {verifyMsg && <p className="mt-2 text-xs text-slate-700">{verifyMsg}</p>}
+          </div>
+
+          <button
+            className={`${btn} w-full bg-teal-700 py-3 text-base text-white`}
+            disabled={busy || !fName.trim()}
+            onClick={() => void doCreate()}
+          >
+            {busy ? "⏳ Yaratilmoqda…" : "🔑 Login va parol yaratish"}
+          </button>
+        </div>
+      </section>
+
+      {/* Ro'yxat */}
+      <section className={card}>
+        <div className="flex items-center justify-between">
+          <p className="font-semibold text-slate-900">👥 Hisoblar — {accounts.length} ta</p>
+          <button
+            className={`${btn} border border-slate-200 text-slate-700`}
+            disabled={busy}
+            onClick={() => void loadAccounts()}
+          >
+            🔄
+          </button>
+        </div>
+
+        {accounts.length === 0 ? (
+          <p className="mt-3 text-sm text-slate-500">Hozircha hisob yo&apos;q.</p>
+        ) : (
+          <div className="mt-3 space-y-2">
+            {accounts.map((a) => (
+              <div key={a.id} className="rounded-2xl border border-slate-200 p-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-slate-900">{a.fullName || "—"}</p>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      🔐 <code>{a.login}</code> · {ROLE_LABEL[a.role] ?? a.role}
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      eMaktab: {a.hasEmaktab ? <span className="text-emerald-700">✅ {a.emaktabLogin}</span> : "❌ yo'q"}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-400">Oxirgi kirish: {fmtDate(a.lastLoginAt)}</p>
+                  </div>
+                </div>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <button
+                    className={`${btn} border border-teal-600 text-teal-700`}
+                    disabled={busy}
+                    onClick={() => void doRotate(a.id)}
+                  >
+                    🔁 Yangi parol
+                  </button>
+                  <button
+                    className={`${btn} border border-rose-200 text-rose-700`}
+                    disabled={busy}
+                    onClick={() => void doRevoke(a.id)}
+                  >
+                    🗑 Bekor qilish
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <p className="text-center text-xs text-slate-400">
+        Parollar AES-256-GCM bilan shifrlanadi · hech qachon ochiq saqlanmaydi
+      </p>
+    </main>
+  );
+}

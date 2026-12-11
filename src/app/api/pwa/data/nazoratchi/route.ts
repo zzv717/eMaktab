@@ -54,6 +54,9 @@ async function quizzesForLinks(linkIds: number[]): Promise<QuizSummary[]> {
 export async function GET(req: NextRequest) {
   const session = readSession(req);
   if (!session) return NextResponse.json({ ok: false, error: "Avval kiring" }, { status: 401 });
+  if (session.scope === "bind") {
+    return NextResponse.json({ ok: false, error: "Avval eMaktab hisobini bog'lang", bind: true }, { status: 409 });
+  }
 
   // PWA foydalanuvchisi botdagi hisobi bilan bog'langanmi?
   const rows = await db

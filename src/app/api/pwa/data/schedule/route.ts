@@ -18,6 +18,9 @@ function weekStart(dayKey: string): string {
 export async function GET(req: NextRequest) {
   const session = readSession(req);
   if (!session) return NextResponse.json({ ok: false, error: "Avval kiring" }, { status: 401 });
+  if (session.scope === "bind") {
+    return NextResponse.json({ ok: false, error: "Avval eMaktab hisobini bog'lang", bind: true }, { status: 409 });
+  }
   const sp = req.nextUrl.searchParams;
   const personId = sp.get("personId");
   const week = Number(sp.get("week") ?? "0") || 0;

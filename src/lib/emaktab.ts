@@ -34,6 +34,13 @@ export const TZ_OFFSET_MS = 5 * 60 * 60 * 1000;
 // Modellar
 // ---------------------------------------------------------------------------
 
+/**
+ * eMaktab hisobni tasdiqlashni (2FA) so'raganda ochiladigan RASMIY bot.
+ * Foydalanuvchi shu botga kirib, telefon raqami bilan hisobini tasdiqlaydi.
+ */
+export const EMAKTB_CONFIRM_BOT_URL = "https://t.me/emaktab_auth_bot";
+export const EMAKTB_CONFIRM_BOT_NAME = "@emaktab_auth_bot";
+
 export type EmaktabLoginStatus =
   | { status: "ok"; session: EmaktabSession }
   | { status: "invalid_credentials"; message: string }
@@ -45,7 +52,17 @@ export type EmaktabLoginStatus =
       /** Captcha yechilgandan keyin POST qilish uchun forma holati. */
       formState?: LoginFormState;
     }
-  | { status: "error"; message: string };
+  | {
+      status: "error";
+      message: string;
+      /**
+       * "2fa" — eMaktab hisobni tasdiqlashni so'rayapti (__2FA__ sahifasi).
+       * Bu holatda UI rasmiy bot havolasini ko'rsatadi va tasdiqlangandan
+       * keyin loginni avtomatik qayta tekshiradi.
+       */
+      code?: "2fa";
+      botUrl?: string;
+    };
 
 /** Login formasi holati — captcha yechilguncha saqlanadi. */
 export interface LoginFormState {
@@ -410,7 +427,7 @@ type LoginAttempt =
   | { status: "ok"; cookies: Record<string, string>; finalUrl?: string; markers?: string }
   | { status: "captcha"; form: LoginFormState }
   | { status: "invalid_credentials"; message: string }
-  | { status: "error"; message: string; markers?: string; body?: string };
+  | { status: "error"; message: string; code?: "2fa"; botUrl?: string; markers?: string; body?: string };
 
 function formStateFrom(page: FollowedResponse, jar: Record<string, string>): LoginFormState {
   const action = formAction(page.body);
@@ -609,9 +626,12 @@ function classifyPostResponse(
     });
     return {
       status: "error",
+      code: "2fa",
+      botUrl: EMAKTB_CONFIRM_BOT_URL,
       message:
-        "eMaktab hisobingizni tasdiqlashni so'ramoqda (telefon, Telegram yoki xavfsizlik savoli). " +
-        "login.emaktab.uz saytida shu hisobga kirib tasdiqlang, so'ng qayta urinib ko'ring.",
+        "eMaktab hisobingizni tasdiqlashni so'ramoqda. " +
+        `Rasmiy bot ${EMAKTB_CONFIRM_BOT_NAME} orqali telefon raqamingiz bilan tasdiqlang — ` +
+        "tasdiqlangach ilova o'zi davom etadi (qayta urinib ko'rish shart emas).",
     };
   }
   const errors = extractLoginErrors(result.body);
@@ -705,6 +725,11 @@ async function toLoginStatus(
       formState: attempt.form,
     };
   }
+  if (attempt.status === "error" && attempt.code === "2fa") {
+    return { status: "error", code: "2fa", botUrl: attempt.botUrl ?? EMAKTB_CONFIRM_BOT_URL, message: attempt.message };
+  }
+  if (attempt.status === "error") return { status: "error", message: attempt.message };
+  if (attempt.status === "invalid_credentials") return attempt;
   return attempt;
 }
 

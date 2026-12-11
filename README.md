@@ -58,6 +58,45 @@ Telegram botdagi "Sinf kabineti → Faollashtirish" endi **ilovada ham** bor
 > AES-256-GCM). Vercel'ning 60 soniyalik limiti uchun tekshirish **bo'laklab** bajariladi
 > (`/api/pwa/activate/run` → `remaining`), jarayon davomida progress ko'rinadi.
 
+### 🔑 Ega paneli: login/parol generatsiyasi (`/owner`)
+
+Ega (tizim egasi) odamlar uchun **login+parolni serverda yaratadi**; odam shu juftlik bilan
+ilovaga kiradi va **faqat ikkita tugmani** ko'radi (🎒 o'quvchilarni / 👪 ota-onalarni faollashtirish).
+
+**Qanday ishlaydi:**
+
+1. Ega `/owner` sahifasida **maxfiy login + parol + tasdiqlash kodi (2FA)** bilan kiradi
+   (botdagi tizim kirishi bilan bir xil hashlar — `src/lib/system-admin.ts`).
+2. **➕ Yangi hisob** — ism-familiya kiritiladi, login/parol serverda avtomatik yaratiladi:
+   - login: `<familiya>.<4 belgi>` — masalan `aliyev.k7m2`
+   - parol: `xxxx-xxxx` — masalan `m7kq-9dxt` (chalkashadigan `0/O`, `1/l` belgilari yo'q)
+   - parol **faqat bir marta** ko'rsatiladi (📋 nusxa tugmasi bilan odamga yuboriladi).
+3. Ega **eMaktab login/parolini** ham bog'lashi mumkin — bog'lansa odam hech narsa kiritmaydi;
+   bog'lanmasa, odam ilovada **bir marta** eMaktab login/parolini kiritadi (🔗 "Bog'lash" ekrani)
+   va shu paytdan keyin faqat ega bergan login/parol yetarli bo'ladi.
+4. **🔁 Yangi parol** — parolni almashtirish (eskisi darhol ishlamaydi).
+   **🗑 Bekor qilish** — hisob o'chadi, joriy sessiyalar ham darhol yaroqsiz bo'ladi.
+
+> Parollar `user_accounts.password_enc` da **AES-256-GCM** bilan saqlanadi; loginlar kichik
+> harflar bilan normallashtiriladi. Ega sessiyasi — `owner_sid` (httpOnly, 12 soat).
+
+### 🔐 Hisobni tasdiqlash (2FA) — rasmiy `@emaktab_auth_bot`
+
+eMaktab ba'zi hisoblar uchun **tasdiqlashni** so'raydi (`__2FA__` sahifasi). Ilova buni
+**aniqlaydi** va tasdiqlash oynasini ko'rsatadi:
+
+1. **🤖 Rasmiy botga o'tish** tugmasi → `https://t.me/emaktab_auth_bot` ochiladi
+   (Telefon yoki kompyuterda Telegram ochiladi).
+2. Botda **telefon raqami** tasdiqlanadi.
+3. Ilova tasdiqlash oynasini **har 8 soniyada** tekshiradi
+   (`/api/pwa/account/status`) — tasdiqlanishi bilan **o'zi kiradi**, qayta urinish shart emas.
+
+Faollashtirish hisobotida ham 2FA bo'lgan a'zolar alohida ko'rsatiladi
+(`tasdiqlash kerak (2FA)`) va ular uchun ham **🤖 Botga o'tish** tugmasi chiqadi.
+
+> Bu kod bo'lib ishlamaydi — tasdiqlash faqat eMaktabning rasmiy boti orqali bo'ladi
+> (qonuniy yo'l). Ilova faqat jarayonni kuzatib, avtomatik davom ettiradi.
+
 ---
 
 ## 🔄 `/start` oqimi
@@ -74,6 +113,9 @@ Telegram botdagi "Sinf kabineti → Faollashtirish" endi **ilovada ham** bor
 src/
 ├── app/
 │   ├── api/pwa/activate/         # ✅ Faollashtirish (roster · member · run)
+│   ├── api/pwa/account/          # 🔑 Ega hisobi: login · bind · status (2FA)
+│   ├── api/owner/                # 🔐 Ega paneli: login · accounts (yaratish/parol/bekor)
+│   ├── owner/                    # 🔐 /owner — ega UI (login+parol generatsiyasi)
 │   ├── api/telegram/webhook/     # Telegram webhook endpointi
 │   ├── api/telegram/set-webhook/ # Webhook'ni bir martalik sozlash
 │   └── api/health/               # Sog'liqni tekshirish (DB ulanishi)

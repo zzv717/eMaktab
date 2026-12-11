@@ -422,6 +422,9 @@ export type InlineButton = {
   url?: string;
 };
 
+/** Ilova domeni (bot havolalari uchun) — ENV bilan almashtirilishi mumkin. */
+export const APP_BASE = (process.env.PUBLIC_APP_URL ?? "https://e-maktab-azizbek-9ad4.vercel.app").replace(/\/+$/, "");
+
 export function kb(rows: InlineButton[][]) {
   return { inline_keyboard: rows };
 }
@@ -976,6 +979,7 @@ export function cancelKeyboard() {
 export function systemAdminKeyboard() {
   return kb([
     [{ text: "⚙️ Boshqaruv paneli", callback_data: "adm:home" }],
+    [{ text: "🔑 Ega paneli — login/parol", url: `${APP_BASE}/owner` }],
     [{ text: "🚪 Sessiyani tugatish", callback_data: "adm:sysout" }],
   ]);
 }

@@ -157,6 +157,16 @@ function ReportView({
                         </p>
                         {o.message && <p className="pt-1 text-xs text-rose-600">⚠️ {o.message}</p>}
                       </div>
+                      {o.reason === "2fa" && (
+                        <a
+                          className={`${btn} block w-full bg-slate-900 text-center text-white`}
+                          href={o.botUrl ?? "https://t.me/emaktab_auth_bot"}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          🤖 Botga o&apos;tib tasdiqlash (@emaktab_auth_bot)
+                        </a>
+                      )}
                       <button
                         className={`${btn} w-full bg-teal-700 text-white`}
                         onClick={() => onEdit(o)}

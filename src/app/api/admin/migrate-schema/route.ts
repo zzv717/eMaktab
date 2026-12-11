@@ -223,6 +223,23 @@ const STATEMENTS: { name: string; run: string }[] = [
   { name: "member_accounts.last_status", run: `ALTER TABLE member_accounts ADD COLUMN IF NOT EXISTS last_status varchar(16)` },
   { name: "member_accounts.last_error", run: `ALTER TABLE member_accounts ADD COLUMN IF NOT EXISTS last_error varchar(255)` },
   {
+    name: "create user_accounts (ega yaratgan kirish hisoblari)",
+    run: `CREATE TABLE IF NOT EXISTS user_accounts (
+      id serial PRIMARY KEY,
+      login varchar(64) NOT NULL UNIQUE,
+      password_enc text NOT NULL,
+      full_name varchar(255),
+      role varchar(16) NOT NULL DEFAULT 'teacher',
+      activation_only varchar(8) NOT NULL DEFAULT 'yes',
+      emaktab_login varchar(128),
+      emaktab_password_enc text,
+      last_login_at timestamptz,
+      revoked_at timestamptz,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )`,
+  },
+  {
     name: "create bot_settings (sozlamalar)",
     run: `CREATE TABLE IF NOT EXISTS bot_settings (
       key varchar(64) PRIMARY KEY,
