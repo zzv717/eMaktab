@@ -9,7 +9,7 @@ import {
   startRegistration,
 } from "@simplewebauthn/browser";
 import { api } from "./api";
-import { openTelegramBot } from "@/lib/telegram-link";
+import { CONFIRM_BOT_URL, openTelegramBot } from "@/lib/telegram-link";
 import {
   ConductPanel,
   CtpPanel,
@@ -176,7 +176,7 @@ export default function AppClient() {
       }
 
       if (r.ok && r.needs2fa) {
-        setPending2fa({ botUrl: r.botUrl ?? "https://t.me/emaktab_auth_bot", message: r.message ?? "" });
+        setPending2fa({ botUrl: r.botUrl ?? CONFIRM_BOT_URL, message: r.message ?? "" });
         setScreen("confirm");
         return;
       }
@@ -209,7 +209,7 @@ export default function AppClient() {
       }>("/api/pwa/login", { login: login.trim(), password });
       if (!legacy.ok || !legacy.profile) {
         if (legacy.needs2fa) {
-          setPending2fa({ botUrl: legacy.botUrl ?? "https://t.me/emaktab_auth_bot", message: legacy.message ?? "" });
+          setPending2fa({ botUrl: legacy.botUrl ?? CONFIRM_BOT_URL, message: legacy.message ?? "" });
           setScreen("confirm");
           return;
         }
@@ -248,7 +248,7 @@ export default function AppClient() {
         return;
       }
       if (r.needs2fa) {
-        setPending2fa({ botUrl: r.botUrl ?? "https://t.me/emaktab_auth_bot", message: r.error ?? "" });
+        setPending2fa({ botUrl: r.botUrl ?? CONFIRM_BOT_URL, message: r.error ?? "" });
         setScreen("confirm");
         return;
       }

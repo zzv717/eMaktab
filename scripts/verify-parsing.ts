@@ -1671,5 +1671,25 @@ console.log("\n13) Telegram havolasi va baza xatosi");
   check("UI: 'Baza tayyor emas' bloki", ownerUiSrc.includes("Baza tayyor emas") && ownerUiSrc.includes("migrate-schema"));
 }
 
+// ---------------------------------------------------------------------------
+// 14) 🏷 VERSIYA ENDPOINTI — prod'da qaysi commit ishlayotganini aniqlash
+// ---------------------------------------------------------------------------
+console.log("\n14) Versiya endpointi");
+{
+  const verSrc = readFileSync("src/app/api/version/route.ts", "utf8");
+  check("version: route mavjud va dynamic", verSrc.includes('export const dynamic = "force-dynamic"'));
+  check("version: VERCEL_GIT_COMMIT_SHA o'qiladi", verSrc.includes("VERCEL_GIT_COMMIT_SHA"));
+  check("version: qisqa sha (7 belgi) qaytariladi", verSrc.includes("slice(0, 7)"));
+  check("version: hech qanday sir oshkor qilinmaydi", !verSrc.includes("process.env.TELEGRAM") && !verSrc.includes("SYS_PASS"));
+
+  // Bot username bir manbadan olinishi kerak (ikki xil yozuv → tugma noto'g'ri botga olib boradi)
+  const tgSrc = readFileSync("src/lib/telegram-link.ts", "utf8");
+  check("tg: bot nomi bitta joyda (CONFIRM_BOT_URL)", tgSrc.includes("CONFIRM_BOT_URL") && tgSrc.includes("emaktab_auth_bot"));
+  const nHard = ["src/app/app/app-client.tsx", "src/app/app/ActivationPanel.tsx"].filter((f) =>
+    /https:\/\/t\.me\/emaktab_auth_bot/.test(readFileSync(f, "utf8")),
+  );
+  check("tg: UI'da qattiq yozilgan t.me havolasi yo'q (telegram-link orqali)", nHard.length === 0);
+}
+
 console.log(`\nNatija: ${passed} o'tdi, ${failed} yiqildi`);
 process.exit(failed > 0 ? 1 : 0);

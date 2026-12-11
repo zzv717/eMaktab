@@ -12,7 +12,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import { openTelegramBot } from "@/lib/telegram-link";
+import { CONFIRM_BOT_URL, openTelegramBot } from "@/lib/telegram-link";
 import {
   PASSWORD_MASK,
   activationSummary,
@@ -168,11 +168,11 @@ function ReportView({
                           </button>
                           <a
                             className="block break-all pt-1 text-center text-[11px] text-teal-700 underline"
-                            href={o.botUrl ?? "https://t.me/emaktab_auth_bot"}
+                            href={o.botUrl ?? CONFIRM_BOT_URL}
                             target="_blank"
                             rel="noopener noreferrer"
                           >
-                            {o.botUrl ?? "https://t.me/emaktab_auth_bot"}
+                            {o.botUrl ?? CONFIRM_BOT_URL}
                           </a>
                         </>
                       )}
