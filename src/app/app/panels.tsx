@@ -814,7 +814,7 @@ type ClassInfoOut = {
   staff: { memberId: string; fullName: string }[];
 };
 
-export function SinfimPanel() {
+export function SinfimPanel({ onActivate }: { onActivate?: () => void } = {}) {
   const [groups, setGroups] = useState<ClassInfoOut[] | null>(null);
   const [error, setError] = useState("");
   const [tab, setTab] = useState<"students" | "parents" | "staff">("students");
@@ -836,6 +836,14 @@ export function SinfimPanel() {
   const list = g[tab];
   return (
     <div>
+      {onActivate && (
+        <button
+          onClick={onActivate}
+          className={`${btn} mb-3 w-full bg-emerald-600 text-white`}
+        >
+          ✅ Faollashtirish (login/parol · barchasini tekshirish)
+        </button>
+      )}
       {groups.length > 1 && (
         <div className="mb-3 flex flex-wrap gap-2">
           {groups.map((x, i) => (

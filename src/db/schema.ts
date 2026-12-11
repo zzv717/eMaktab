@@ -86,6 +86,11 @@ export const memberAccounts = pgTable("member_accounts", {
   emaktabLogin: varchar("emaktab_login", { length: 255 }),
   emaktabPasswordEnc: text("emaktab_password_enc"),
   activatedAt: timestamp("activated_at", { withTimezone: true }),
+  // Oxirgi tekshiruv natijasi (PWA panelida status ko'rsatish uchun):
+  // ok | invalid | captcha | error — parol hech qachon saqlanmaydi/ko'rsatilmaydi.
+  lastCheckAt: timestamp("last_check_at", { withTimezone: true }),
+  lastStatus: varchar("last_status", { length: 16 }),
+  lastError: varchar("last_error", { length: 255 }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

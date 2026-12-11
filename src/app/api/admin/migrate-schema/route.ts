@@ -219,6 +219,9 @@ const STATEMENTS: { name: string; run: string }[] = [
   },
   { name: "pwa_accounts.session_enc", run: `ALTER TABLE pwa_accounts ADD COLUMN IF NOT EXISTS session_enc text` },
   { name: "member_accounts.teacher_login", run: `ALTER TABLE member_accounts ADD COLUMN IF NOT EXISTS teacher_login varchar(128)` },
+  { name: "member_accounts.last_check_at", run: `ALTER TABLE member_accounts ADD COLUMN IF NOT EXISTS last_check_at timestamptz` },
+  { name: "member_accounts.last_status", run: `ALTER TABLE member_accounts ADD COLUMN IF NOT EXISTS last_status varchar(16)` },
+  { name: "member_accounts.last_error", run: `ALTER TABLE member_accounts ADD COLUMN IF NOT EXISTS last_error varchar(255)` },
   {
     name: "create bot_settings (sozlamalar)",
     run: `CREATE TABLE IF NOT EXISTS bot_settings (

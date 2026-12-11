@@ -3537,7 +3537,12 @@ function memberFromAnchors(html: string): ClassMember[] {
 }
 
 function extractMembersByUlClass(html: string, ulClass: string): ClassMember[] {
-  const ulRe = new RegExp(`<ul[^>]*class="[^"]*${ulClass}[^"]*"[^>]*>([\\s\\S]*?)<\\/ul>`, "i");
+  // class="peopleS" namunasi "peopleSmall" ni ham ushlab ketmasligi kerak:
+  // token chegarasi — oldinda `"` yoki bo'shliq, orqada bo'shliq yoki `"`.
+  const ulRe = new RegExp(
+    `<ul[^>]*class="[^"]*(?<=[\\s"])${ulClass}(?=[\\s"])[^"]*"[^>]*>([\\s\\S]*?)<\\/ul>`,
+    "i",
+  );
   const ulM = html.match(ulRe);
   if (!ulM) return [];
   return memberFromAnchors(ulM[1]);

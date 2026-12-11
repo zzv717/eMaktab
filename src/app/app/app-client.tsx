@@ -23,6 +23,7 @@ import {
   TestsPanel,
 } from "./panels";
 import LabPanel from "./lab/LabPanel";
+import ActivationPanel from "./ActivationPanel";
 
 type Profile = { login: string; name: string; role: string; school: string; group: string };
 type Screen = "boot" | "login" | "setup" | "home";
@@ -35,6 +36,7 @@ type View =
   | "tests"
   | "maqom"
   | "sinfim"
+  | "activate"
   | "conduct"
   | "ctp"
   | "lab"
@@ -239,6 +241,7 @@ export default function AppClient() {
     tests: "📝 Testlar",
     maqom: "✅ Maqom",
     sinfim: "🏫 Sinfim",
+    activate: "✅ Faollashtirish",
     conduct: "✅ Darsni o'tildi qilish",
     ctp: "📄 Ish reja joylashtirish",
     lab: "🧪 Laboratoriya va fanlar",
@@ -255,6 +258,7 @@ export default function AppClient() {
         { id: "conduct", label: "✅ Darsni o'tildi" },
         { id: "ctp", label: "📄 Ish reja" },
         { id: "sinfim", label: "🏫 Sinfim" },
+        { id: "activate", label: "✅ Faollashtirish" },
         { id: "nazoratchi", label: "👁 Nazoratchi" },
         { id: "tests", label: "📝 Testlar" },
         { id: "lab", label: "🧪 Laboratoriya" },
@@ -438,7 +442,8 @@ export default function AppClient() {
               {view === "nazoratchi" && <NazoratchiPanel />}
               {view === "tests" && <TestsPanel />}
               {view === "maqom" && <MaqomPanel />}
-              {view === "sinfim" && <SinfimPanel />}
+              {view === "sinfim" && <SinfimPanel onActivate={() => setView("activate")} />}
+              {view === "activate" && <ActivationPanel />}
               {view === "conduct" && <ConductPanel />}
               {view === "ctp" && <CtpPanel />}
               {view === "lab" && <LabPanel />}

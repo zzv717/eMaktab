@@ -921,6 +921,10 @@ export function classCabinetKeyboard(classId: string) {
       { text: "✅ O'quvchilarni faollashtirish", callback_data: `cab:act_students:${classId}` },
       { text: "✅ Ota-onalarni faollashtirish", callback_data: `cab:act_parents:${classId}` },
     ],
+    [
+      { text: "➕ Yangi login/parol (o'quvchi)", callback_data: `cab:new_login:s:${classId}` },
+      { text: "➕ Yangi login/parol (ota-ona)", callback_data: `cab:new_login:p:${classId}` },
+    ],
     [{ text: "🔄 Ro'yxatni yangilash", callback_data: `cab:refresh:${classId}` }],
     [{ text: "🏠 Asosiy menyu", callback_data: "menu:home" }],
   ]);

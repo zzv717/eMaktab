@@ -1,0 +1,307 @@
+// ============================================================================
+// API smoke-testi — PWA "✅ Faollashtirish" route'larini HAQIQIY Next.js
+// handler'lari bilan, lekin tashqi tizimlarsiz tekshiradi.
+//
+// Nima stub qilinadi (faqat shu skript ichida, ilovaga ta'sir qilmaydi):
+//   - global fetch  → eMaktab sahifalari (sinf ro'yxati, userfeed)
+//   - @/lib/emaktab → loginEmaktab (login/parol qoidalari)
+//   - @/db          → in-memory baza (drizzle javoblari qo'lda)
+//
+// Ishga tushirish: npx tsx scripts/dev/api-smoke.ts
+// ============================================================================
+import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:crypto";
+import { registerHooks } from "node:module";
+import { pathToFileURL } from "node:url";
+
+process.env.ENCRYPTION_KEY = "smoke-test-key";
+
+// ---------------------------------------------------------------------------
+// 1) Import hook'lar: @/lib/db → stub, @/lib/emaktab → stub
+// ---------------------------------------------------------------------------
+const SRC = pathToFileURL(`${process.cwd()}/src/`).href;
+const STUBS = pathToFileURL(`${process.cwd()}/scripts/dev/`).href;
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === "@/db") return { url: `${STUBS}db-stub.ts`, shortCircuit: true };
+    if (specifier === "@/lib/emaktab") return { url: `${STUBS}emaktab-stub.ts`, shortCircuit: true };
+    if (specifier.startsWith("@/")) {
+      return nextResolve(`${SRC}${specifier.slice(2)}`, context);
+    }
+    return nextResolve(specifier, context);
+  },
+});
+
+// ---------------------------------------------------------------------------
+// 2) eMaktab sahifalari (HTML) — global fetch stub
+// ---------------------------------------------------------------------------
+const CLASS_HTML = `<html><script>window.__X__ = {"people":[]}</script>
+<ul class="peopleSmall">
+  <li><a href="/v2/user?user=101">Ali Valiyev</a></li>
+  <li><a href="/v2/user?user=102">Zarina Karimova</a></li>
+  <li><a href="/v2/user?user=103">Bekzod Tursunov</a></li>
+</ul>
+<ul class="peopleS">
+  <li><a href="/v2/user?user=900">O'qituvchi A</a></li>
+</ul>
+</html>`;
+
+const PARENTS_HTML = `<html>
+<a href="/v2/user?user=201">Valiyev Ota</a>
+<a href="/v2/user?user=202">Karimova Ona</a>
+<a href="/v2/user?user=203">Tursunov Ota</a>
+</html>`;
+
+const MYCLASSES_HTML = `<html>
+<a href="/v2/class?class=555">9-A</a>
+</html>`;
+
+globalThis.fetch = (async (input: RequestInfo | URL) => {
+  const url = String(input);
+  let body = "";
+  if (url.includes("/v2/class") && url.includes("group=parents")) body = PARENTS_HTML;
+  else if (url.includes("/v2/class")) body = CLASS_HTML;
+  else if (url.includes("/v2/myclasses") || url.includes("/teachers")) body = MYCLASSES_HTML;
+  else body = "<html></html>";
+  return new Response(body, { status: 200, headers: { "content-type": "text/html" } });
+}) as typeof fetch;
+
+// ---------------------------------------------------------------------------
+// 3) Testlar
+// ---------------------------------------------------------------------------
+async function main() {
+const { encryptSecret, decryptSecret } = await import("../../src/lib/crypto");
+const { PWA_SESSION_COOKIE } = await import("../../src/lib/pwa");
+const dbMod = (await import("./db-stub")) as typeof import("./db-stub");
+const { DB } = dbMod;
+const emaktab = (await import("./emaktab-stub")) as typeof import("./emaktab-stub");
+
+const { saveAccount } = await import("../../src/lib/pwa");
+
+// Har bir test guruhi oldidan keshni tozalaymiz — stub javoblari pog'ona-pog'ona.
+const { invalidateActivationCaches } = await import("../../src/lib/pwa-activation");
+
+const rosterRoute = await import("../../src/app/api/pwa/activate/roster/route");
+const memberRoute = await import("../../src/app/api/pwa/activate/member/route");
+const runRoute = await import("../../src/app/api/pwa/activate/run/route");
+
+const TEACHER_SESSION = {
+  login: "ustoz",
+  name: "Ustoz Ustozov",
+  role: "teacher",
+  school: "1-maktab",
+  group: "-",
+};
+
+function makeReq(url: string, body?: unknown): Request {
+  const sid = encodeURIComponent(encryptSecret(JSON.stringify({ ...TEACHER_SESSION, exp: Date.now() + 60000 })));
+  const req = new Request(`http://localhost${url}`, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { "content-type": "application/json", cookie: `${PWA_SESSION_COOKIE}=${sid}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  // Route'lar NextRequest API'sidan foydalanadi: cookies + nextUrl.
+  const cookies = new Map<string, { value: string }>([[PWA_SESSION_COOKIE, { value: sid }]]);
+  const u = new URL(`http://localhost${url}`);
+  return Object.assign(req, {
+    cookies: { get: (n: string) => cookies.get(n) },
+    nextUrl: { pathname: u.pathname, searchParams: u.searchParams },
+  });
+}
+
+let passed = 0;
+function ok(cond: boolean, name: string, extra?: unknown) {
+  if (cond) {
+    passed++;
+    console.log(`  ✅ ${name}`);
+  } else {
+    console.log(`  ❌ ${name}`, extra ?? "");
+    process.exitCode = 1;
+  }
+}
+
+// O'qituvchi hisobi — PWA login qilganda xuddi shu funksiya yozadi.
+await saveAccount(TEACHER_SESSION.login, "ustoz-pass", TEACHER_SESSION);
+
+invalidateActivationCaches();
+
+// --- 3.1 Roster ---
+console.log("\n1) GET /api/pwa/activate/roster — sinf ro'yxati");
+{
+  const res = await rosterRoute.GET(makeReq("/api/pwa/activate/roster") as never);
+  const json = (await res.json()) as Record<string, unknown>;
+  ok(res.status === 200 && json.ok === true, "ro'yxat qaytadi", json);
+  const classes = json.classes as Array<{ classId: string; className: string; isClassTeacher: boolean }>;
+  ok(classes.length === 1 && classes[0].className === "9-A", "sinf: 9-A", classes);
+  const roster = json.roster as {
+    students: Array<Record<string, unknown>>;
+    parents: Array<Record<string, unknown>>;
+  };
+  ok(roster.students.length === 3, "3 o'quvchi", roster.students);
+  ok(roster.parents.length === 3, "3 ota-ona (o'quvchi/xodimlar ajratildi)", roster.parents);
+  ok(
+    roster.students.every((s) => s.hasPassword === false && s.login === null),
+    "boshlang'ich holat: login/parol yo'q",
+  );
+  const serialized = JSON.stringify(json);
+  ok(!/passwordEnc|emaktabPassword/.test(serialized), "javobda shifrlangan parol maydoni yo'q");
+}
+
+// --- 3.2 Yangi login/parol qo'shish ---
+console.log("\n2) POST /api/pwa/activate/member — yangi login/parol");
+{
+  // Xato parol
+  const bad = await memberRoute.POST(
+    makeReq("/api/pwa/activate/member", {
+      action: "save",
+      kind: "student",
+      memberId: "101",
+      fullName: "Ali Valiyev",
+      login: "ali1",
+      password: "wrong",
+    }) as never,
+  );
+  const badJson = (await bad.json()) as Record<string, unknown>;
+  ok(bad.status === 400 && badJson.ok === false, "xato login/parol rad etiladi", badJson);
+  ok(String(badJson.error).includes("Login yoki parol xato"), "xabar: 'Login yoki parol xato'");
+
+  // To'g'ri parol
+  const good = await memberRoute.POST(
+    makeReq("/api/pwa/activate/member", {
+      action: "save",
+      kind: "student",
+      memberId: "101",
+      fullName: "Ali Valiyev",
+      login: "Ali1", // katta harf bilan kiritildi
+      password: "good-pass",
+    }) as never,
+  );
+  const goodJson = (await good.json()) as Record<string, unknown>;
+  ok(good.status === 200 && goodJson.ok === true, "to'g'ri login/parol qo'shildi", goodJson);
+  ok(String(goodJson.message).startsWith("✅ Muvaffaqiyatli qo'shildi"), "xabar: muvaffaqiyatli qo'shildi");
+  ok(!("password" in (goodJson.account as object)) && !("passwordEnc" in (goodJson.account as object)), "javobda parol yo'q");
+
+  const row = DB.member_accounts[0];
+  ok(Boolean(row), "bazaga yozildi");
+  ok(row.emaktab_login === "ali1", "login kichik harfda saqlandi (eMaktab talabi)", row.emaktab_login);
+  ok(row.emaktab_password_enc !== "good-pass", "parol OCHIQ saqlanmagan");
+  ok(decryptSecret(String(row.emaktab_password_enc)) === "good-pass", "parol AES-256 bilan shifrlangan");
+  ok(row.teacher_login === "ustoz", "PWA yozuvi teacher_login bilan bog'langan");
+
+  // Ota-ona uchun alohida
+  const parent = await memberRoute.POST(
+    makeReq("/api/pwa/activate/member", {
+      action: "save",
+      kind: "parent",
+      memberId: "201",
+      fullName: "Valiyev Ota",
+      login: "ota1",
+      password: "ota-pass",
+    }) as never,
+  );
+  const parentJson = (await parent.json()) as Record<string, unknown>;
+  ok(parent.status === 200 && parentJson.ok === true, "ota-ona login/paroli qo'shildi", parentJson);
+
+  // O'quvchi bo'limida ota-ona logini → ogohlantirish (baribir saqlanadi)
+  const mixed = await memberRoute.POST(
+    makeReq("/api/pwa/activate/member", {
+      action: "save",
+      kind: "student",
+      memberId: "103",
+      fullName: "Bekzod Tursunov",
+      login: "ota2",
+      password: "ota-pass",
+    }) as never,
+  );
+  const mixedJson = (await mixed.json()) as Record<string, unknown>;
+  ok(mixedJson.ok === true && typeof mixedJson.roleWarn === "string", "rol mos kelmasa ogohlantiriladi", mixedJson);
+
+  // Tahrirlash — yangi parol (parol o'zgargan holat)
+  emaktab.setPassword("good-pass", "yangi-parol");
+  const edited = await memberRoute.POST(
+    makeReq("/api/pwa/activate/member", {
+      action: "save",
+      kind: "student",
+      memberId: "101",
+      accountId: row.id,
+      fullName: "Ali Valiyev",
+      login: "ali1",
+      password: "yangi-parol",
+    }) as never,
+  );
+  const editedJson = (await edited.json()) as Record<string, unknown>;
+  ok(edited.status === 200 && editedJson.ok === true, "tahrirlash: yangi parol saqlandi", editedJson);
+  ok(DB.member_accounts.filter((r) => r.kind === "student" && r.member_id === "101").length === 1, "dublikat yozuv yaratilmadi");
+  ok(decryptSecret(String(DB.member_accounts[0].emaktab_password_enc)) === "yangi-parol", "yangi parol saqlandi");
+
+  // Roster'da endi login ko'rinadi, parol emas
+  invalidateActivationCaches();
+  const res = await rosterRoute.GET(makeReq("/api/pwa/activate/roster") as never);
+  const json = (await res.json()) as {
+    roster: { students: Array<{ memberId: string; login: string | null; hasPassword: boolean }> };
+  };
+  const ali = json.roster.students.find((s) => s.memberId === "101");
+  ok(ali?.login === "ali1" && ali?.hasPassword === true, "ro'yxatda login bor, hasPassword=true", ali);
+  ok(!JSON.stringify(json).includes("yangi-parol"), "javobda parol yo'q");
+}
+
+// --- 3.3 Barchasini faollashtirish ---
+console.log("\n3) POST /api/pwa/activate/run — barchasini tekshirish");
+{
+  // Ali1 — ishlaydi; Karimova (102) — parol xato; Tursunov (103) — login yo'q
+  emaktab.setBadLogin("kar1");
+  DB.member_accounts.push({
+    id: 99,
+    teacher_telegram_id: 0,
+    teacher_login: "ustoz",
+    class_id: "555",
+    member_id: "102",
+    kind: "student",
+    full_name: "Zarina Karimova",
+    emaktab_login: "kar1",
+    emaktab_password_enc: encryptSecret("eski-xato"),
+    activated_at: null,
+    last_check_at: null,
+    last_status: null,
+    last_error: null,
+    created_at: new Date(),
+    updated_at: new Date(),
+  });
+
+  const targets = [
+    { memberId: "101", fullName: "Ali Valiyev", accountId: DB.member_accounts[0].id },
+    { memberId: "102", fullName: "Zarina Karimova", accountId: 99 },
+    { memberId: "103", fullName: "Bekzod Tursunov", accountId: null },
+  ];
+  const res = await runRoute.POST(makeReq("/api/pwa/activate/run", { action: "run", kind: "student", targets }) as never);
+  const json = (await res.json()) as {
+    ok: boolean;
+    outcomes: Array<{ memberId: string; ok: boolean; reason: string; login: string | null; message?: string }>;
+    remaining: unknown[];
+  };
+  ok(json.ok && json.outcomes.length === 3, "3 a'zo tekshirildi", json);
+  const byId = Object.fromEntries(json.outcomes.map((o) => [o.memberId, o]));
+  ok(byId["101"].ok === true && byId["101"].reason === "ok", "101 (Ali) — kirdi", byId["101"]);
+  ok(byId["102"].ok === false && byId["102"].reason === "invalid", "102 — login/parol xato", byId["102"]);
+  ok(byId["103"].ok === false && byId["103"].reason === "no_login", "103 — login/parol yo'q", byId["103"]);
+  ok(byId["101"].login === "ali1", "hisobotda login ko'rsatiladi");
+  ok(!JSON.stringify(json).includes("yangi-parol"), "hisobotda parol YO'Q");
+  ok(json.remaining.length === 0, "hammasi tugadi (remaining bo'sh)");
+
+  const kar = DB.member_accounts.find((r) => r.id === 99)!;
+  ok(kar.last_status === "invalid" && Boolean(kar.last_error), "bazada oxirgi holat yozildi", kar);
+}
+
+// --- 3.4 Noto'g'ri sessiya ---
+console.log("\n4) Himoya: sessiyasiz so'rov");
+{
+  const res = await rosterRoute.GET(new Request("http://localhost/api/pwa/activate/roster") as never);
+  ok(res.status === 401, "sessiyasiz — 401");
+  const res2 = await runRoute.POST(new Request("http://localhost/api/pwa/activate/run", { method: "POST" }) as never);
+  ok(res2.status === 401, "sessiyasiz run — 401");
+}
+
+console.log(`\nNatija: ${passed} ta tekshiruv o'tdi`);
+}
+
+void main();
