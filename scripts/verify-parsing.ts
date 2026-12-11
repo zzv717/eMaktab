@@ -1581,7 +1581,11 @@ console.log("\n12) Ega hisoblari: login/parol generatsiyasi va 2FA oqimi");
       appSrc.includes('activationOnly ? [{ id: "activate", label: "✅ Faollashtirish" }]'),
   );
   check("UI: tasdiqlash ekrani (confirm)", appSrc.includes('screen === "confirm"'));
-  check("UI: rasmiy botga havola tugmasi", appSrc.includes("Rasmiy botga o&apos;tish") && appSrc.includes("pending2fa.botUrl"));
+  check(
+    "UI: rasmiy botga havola tugmasi",
+    (appSrc.includes("Rasmiy botga o&apos;tish") || appSrc.includes("Telegram&apos;ni ochish")) &&
+      appSrc.includes("pending2fa.botUrl"),
+  );
   check("UI: holat 8 soniyada tekshiriladi", appSrc.includes("}, 8000);"));
   check("UI: bind ekrani", appSrc.includes('screen === "bind"') && appSrc.includes("/api/pwa/account/bind"));
   check("UI: ega hisobi orqali kirish route'i", appSrc.includes("/api/pwa/account/login"));
@@ -1626,6 +1630,45 @@ console.log("\n12) Ega hisoblari: login/parol generatsiyasi va 2FA oqimi");
     const src = readFileSync(`src/app/api/pwa/data/${r}/route.ts`, "utf8");
     check(`data/${r}: bind sessiyasi 409 bilan to'siladi`, src.includes('session.scope === "bind"') && src.includes("409"));
   }
+}
+
+// ---------------------------------------------------------------------------
+// 13) 🤖 TELEGRAM HAVOLASI (tg:// + zaxira) va 🗄 BAZA XATOSI
+// ---------------------------------------------------------------------------
+console.log("\n13) Telegram havolasi va baza xatosi");
+{
+  const tg = require("../src/lib/telegram-link") as typeof import("../src/lib/telegram-link");
+
+  // 13.1 Bot username ajratish
+  check("tg: https://t.me/emaktab_auth_bot → username", tg.botUsernameFrom("https://t.me/emaktab_auth_bot") === "emaktab_auth_bot");
+  check("tg: @username shakli ham qabul qilinadi", tg.botUsernameFrom("@emaktab_auth_bot") === "emaktab_auth_bot");
+  check("tg: bo'sh qiymat → standart bot", tg.botUsernameFrom("") === "emaktab_auth_bot" && tg.botUsernameFrom(null) === "emaktab_auth_bot");
+
+  // 13.2 tg:// manzil (ilovani to'g'ridan-to'g'ri ochadi)
+  check(
+    "tg: tg:// manzil to'g'ri quriladi",
+    tg.tgAppUrl("https://t.me/emaktab_auth_bot") === "tg://resolve?domain=emaktab_auth_bot",
+  );
+  check("tg: veb zaxira manzil", tg.tgWebUrl("https://t.me/emaktab_auth_bot") === "https://t.me/emaktab_auth_bot");
+
+  // 13.3 UI: tugma tg:// orqali ochadi (bo'sh <a> emas)
+  const appSrc = readFileSync("src/app/app/app-client.tsx", "utf8");
+  check("UI: 2FA tugmasi openTelegramBot chaqiradi", appSrc.includes("openTelegramBot(pending2fa.botUrl)"));
+  check("UI: zaxira havola ham ko'rsatiladi", appSrc.includes("{pending2fa.botUrl}"));
+  check("UI: bo'sh tabda ochish (target=_blank) tugmada EMAS", !appSrc.includes('href={pending2fa.botUrl}\n              target="_blank"'));
+  const panelSrc = readFileSync("src/app/app/ActivationPanel.tsx", "utf8");
+  check("panel: 2FA tugmasi openTelegramBot chaqiradi", panelSrc.includes("openTelegramBot(o.botUrl)"));
+
+  // 13.4 Baza xatosi → aniq xabar (500 emas)
+  const uaSrc = readFileSync("src/lib/user-accounts.ts", "utf8");
+  check("db: describeAccountDbError mavjud", uaSrc.includes("export function describeAccountDbError"));
+  check("db: 'jadval yo'q' → migratsiya havolasi", uaSrc.includes("migratsiya qilinmagan"));
+  check("db: ENCRYPTION_KEY xatosi → aniq maslahat", uaSrc.includes("ENCRYPTION_KEY serverda sozlanmagan"));
+  const accRouteSrc = readFileSync("src/app/api/owner/accounts/route.ts", "utf8");
+  check("route: GET xatoni 503 + sabab bilan qaytaradi", accRouteSrc.includes("describeAccountDbError(error)") && accRouteSrc.includes("status: 503"));
+  check("route: POST ham try/catch ichida", accRouteSrc.includes("async function handlePost"));
+  const ownerUiSrc = readFileSync("src/app/owner/OwnerClient.tsx", "utf8");
+  check("UI: 'Baza tayyor emas' bloki", ownerUiSrc.includes("Baza tayyor emas") && ownerUiSrc.includes("migrate-schema"));
 }
 
 console.log(`\nNatija: ${passed} o'tdi, ${failed} yiqildi`);

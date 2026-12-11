@@ -9,6 +9,7 @@ import {
   startRegistration,
 } from "@simplewebauthn/browser";
 import { api } from "./api";
+import { openTelegramBot } from "@/lib/telegram-link";
 import {
   ConductPanel,
   CtpPanel,
@@ -623,14 +624,24 @@ export default function AppClient() {
           </p>
 
           <div className="mt-4 space-y-3">
-            <a
-              className="block w-full rounded-2xl bg-teal-700 px-4 py-3 text-center text-base font-semibold text-white"
-              href={pending2fa.botUrl}
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              className="block w-full rounded-2xl bg-teal-700 px-4 py-3 text-center text-base font-semibold text-white active:scale-[0.98]"
+              onClick={() => openTelegramBot(pending2fa.botUrl)}
             >
-              🤖 Rasmiy botga o&apos;tish (@emaktab_auth_bot)
-            </a>
+              🤖 Telegram&apos;ni ochish — @emaktab_auth_bot
+            </button>
+            <p className="text-center text-[11px] text-slate-500">
+              Tugma Telegram ilovasini ochadi. Ochilmasa — pastdagi zaxira havola:
+              <br />
+              <a
+                className="break-all text-teal-700 underline"
+                href={pending2fa.botUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {pending2fa.botUrl}
+              </a>
+            </p>
 
             <button className={btnGhost} disabled={confirmBusy} onClick={() => void checkConfirmation()}>
               {confirmBusy ? "⏳ Tekshirilmoqda…" : "🔄 Tasdiqladim — qayta tekshirish"}

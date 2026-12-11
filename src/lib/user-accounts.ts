@@ -77,6 +77,39 @@ function toPublic(row: UserAccount): PublicAccount {
   };
 }
 
+/**
+ * Baza xatosini o'zbekcha, AMALIY xabarga aylantiradi.
+ * Eng ko'p uchraydigan sabab: `user_accounts` jadvali hali yaratilmagan
+ * (migratsiya qilinmagan) yoki ulanish yo'q.
+ */
+export function describeAccountDbError(error: unknown): string {
+  const msg = error instanceof Error ? error.message : String(error ?? "");
+  const low = msg.toLowerCase();
+  // Avval USTUN xatosi (jadval bor, lekin eski ko'rinishda) — aniqroq xabar.
+  if (low.includes("column") && low.includes("does not exist")) {
+    return (
+      "`user_accounts` jadvali eski ko'rinishda — migratsiyani qayta ishga tushiring: " +
+      "/api/admin/migrate-schema?secret=<TELEGRAM_WEBHOOK_SECRET>"
+    );
+  }
+  if (low.includes("user_accounts") && (low.includes("does not exist") || low.includes("relation"))) {
+    return (
+      "Bazada `user_accounts` jadvali yo'q — migratsiya qilinmagan. " +
+      "Brauzerda bir marta oching: /api/admin/migrate-schema?secret=<TELEGRAM_WEBHOOK_SECRET>"
+    );
+  }
+  if (low.includes("unique") || low.includes("duplicate key")) {
+    return "Bu login allaqachon band — boshqa login tanlang";
+  }
+  if (low.includes("econnrefused") || low.includes("enotfound") || low.includes("connect")) {
+    return "Bazaga ulanib bo'lmadi — Vercel'da DATABASE_URL ni tekshiring";
+  }
+  if (low.includes("encryption_key")) {
+    return "ENCRYPTION_KEY serverda sozlanmagan — Vercel → Environment Variables ga qo'shing";
+  }
+  return msg.slice(0, 200) || "Noma'lum baza xatosi";
+}
+
 /** Login bandmi (bekor qilinganlar ham — tarix saqlanadi)? */
 async function loginTaken(login: string): Promise<boolean> {
   const rows = await db
