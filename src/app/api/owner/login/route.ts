@@ -3,7 +3,13 @@
 // Muvaffaqiyatli bo'lsa 12 soatlik `owner_sid` cookie yoziladi.
 // Keyingi so'rovlar (accounts/*) faqat shu cookie bilan ishlaydi.
 import { NextRequest, NextResponse } from "next/server";
-import { checkOwnerSecrets, issueOwnerCookie, readOwner, clearOwnerCookie } from "@/lib/owner-session";
+import {
+  checkOwnerSecrets,
+  diagnoseOwnerInput,
+  issueOwnerCookie,
+  readOwner,
+  clearOwnerCookie,
+} from "@/lib/owner-session";
 import { sysSecretsConfigured } from "@/lib/system-admin";
 import { encryptionKeyConfigured } from "@/lib/crypto";
 
@@ -30,7 +36,12 @@ export async function POST(req: NextRequest) {
   }
   const check = checkOwnerSecrets(body);
   if (!check.ok) {
-    return NextResponse.json({ ok: false, error: check.error ?? "Kirish rad etildi" }, { status: 401 });
+    // Diagnostika: qaysi maydon mos kelmadi (qiymatlar OSHKOR QILINMAYDI).
+    const diag = diagnoseOwnerInput(body);
+    return NextResponse.json(
+      { ok: false, error: check.error ?? "Kirish rad etildi", diag },
+      { status: 401 },
+    );
   }
   // Sessiya cookie shifrlanadi — kalit bo'lmasa aniq xabar (500 emas).
   if (!encryptionKeyConfigured()) {
