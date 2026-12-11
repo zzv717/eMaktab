@@ -4,12 +4,21 @@
 // Keyingi so'rovlar (accounts/*) faqat shu cookie bilan ishlaydi.
 import { NextRequest, NextResponse } from "next/server";
 import { checkOwnerSecrets, issueOwnerCookie, readOwner, clearOwnerCookie } from "@/lib/owner-session";
+import { sysSecretsConfigured } from "@/lib/system-admin";
+import { encryptionKeyConfigured } from "@/lib/crypto";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   const owner = readOwner(req);
-  return NextResponse.json({ ok: true, authed: Boolean(owner) });
+  // Sozlanganmi — sahifa kerakli ko'rsatmani darhol ko'rsatishi uchun.
+  const configured = sysSecretsConfigured();
+  return NextResponse.json({
+    ok: true,
+    authed: Boolean(owner),
+    configured: configured.ok,
+    missing: configured.missing,
+  });
 }
 
 export async function POST(req: NextRequest) {
@@ -22,6 +31,18 @@ export async function POST(req: NextRequest) {
   const check = checkOwnerSecrets(body);
   if (!check.ok) {
     return NextResponse.json({ ok: false, error: check.error ?? "Kirish rad etildi" }, { status: 401 });
+  }
+  // Sessiya cookie shifrlanadi — kalit bo'lmasa aniq xabar (500 emas).
+  if (!encryptionKeyConfigured()) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error:
+          "ENCRYPTION_KEY serverda sozlanmagan — sessiya ochib bo'lmadi. " +
+          "Vercel → Settings → Environment Variables da ENCRYPTION_KEY ni qo'shing, so'ng redeploy qiling.",
+      },
+      { status: 503 },
+    );
   }
   const res = NextResponse.json({ ok: true });
   issueOwnerCookie(res, (body.login ?? "").trim().slice(0, 32));

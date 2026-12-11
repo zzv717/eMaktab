@@ -43,6 +43,9 @@ function fmtDate(iso: string | null): string {
 export default function OwnerClient() {
   // Kirish
   const [authed, setAuthed] = useState<boolean | null>(null);
+  // Serverda ENV (SYS_LOGIN/SYS_PASS/SYS_2FA) sozlanganmi?
+  const [configured, setConfigured] = useState(true);
+  const [missing, setMissing] = useState<string[]>([]);
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
@@ -70,7 +73,11 @@ export default function OwnerClient() {
 
   useEffect(() => {
     (async () => {
-      const r = await api<{ ok: boolean; authed?: boolean }>("/api/owner/login");
+      const r = await api<{ ok: boolean; authed?: boolean; configured?: boolean; missing?: string[] }>(
+        "/api/owner/login",
+      );
+      setConfigured(r.configured !== false);
+      setMissing(r.missing ?? []);
       setAuthed(Boolean(r.authed));
       if (r.authed) await loadAccounts();
     })();
@@ -228,6 +235,36 @@ export default function OwnerClient() {
           <h1 className="mt-2 text-2xl font-bold text-slate-900">Ega paneli</h1>
           <p className="mt-1 text-sm text-slate-500">Maxfiy kirish — login, parol va tasdiqlash kodi</p>
         </div>
+
+        {!configured && (
+          <section className="rounded-2xl border border-amber-300 bg-amber-50 p-4">
+            <p className="text-sm font-semibold text-amber-900">⚠️ Ega kirishi hali sozlanmagan</p>
+            <p className="mt-1 text-xs text-amber-800">
+              Vercel → loyiha → <b>Settings</b> → <b>Environment Variables</b> bo&apos;limiga quyidagilarni qo&apos;shing,
+              so&apos;ng <b>Redeploy</b> qiling:
+            </p>
+            <ul className="mt-2 space-y-1 text-xs text-amber-900">
+              <li>
+                <code className="rounded bg-white px-1.5 py-0.5">SYS_LOGIN</code> — maxfiy login
+              </li>
+              <li>
+                <code className="rounded bg-white px-1.5 py-0.5">SYS_PASS</code> — maxfiy parol
+              </li>
+              <li>
+                <code className="rounded bg-white px-1.5 py-0.5">SYS_2FA</code> — tasdiqlash kodi
+              </li>
+            </ul>
+            {missing.length > 0 && (
+              <p className="mt-2 text-xs text-amber-800">
+                Yetishmayapti: <b>{missing.join(", ")}</b>
+              </p>
+            )}
+            <p className="mt-2 text-[11px] text-amber-700">
+              Qiymatlarni o&apos;zingiz o&apos;ylab topasiz (kamida 12 belgi tavsiya etiladi). Ular faqat serverda
+              saqlanadi — hech kimga yubormang.
+            </p>
+          </section>
+        )}
 
         {error && <p className="rounded-2xl bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}
 

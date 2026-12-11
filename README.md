@@ -65,8 +65,19 @@ ilovaga kiradi va **faqat ikkita tugmani** ko'radi (🎒 o'quvchilarni / 👪 ot
 
 **Qanday ishlaydi:**
 
-1. Ega `/owner` sahifasida **maxfiy login + parol + tasdiqlash kodi (2FA)** bilan kiradi
-   (botdagi tizim kirishi bilan bir xil hashlar — `src/lib/system-admin.ts`).
+1. Ega `/owner` sahifasida **maxfiy login + parol + tasdiqlash kodi (2FA)** bilan kiradi.
+   Qiymatlar **Vercel ENV**'da saqlanadi (kodda hash ham yo'q):
+
+   | ENV | Nima |
+   |---|---|
+   | `SYS_LOGIN` | maxfiy login |
+   | `SYS_PASS` | maxfiy parol |
+   | `SYS_2FA` | tasdiqlash kodi |
+
+   Yangi qiymat yaratish: `openssl rand -base64 18` (login), `openssl rand -base64 24` (parol),
+   `openssl rand -hex 4` (2FA kod). **ENV bo'sh bo'lsa ega kirishi umuman ishlamaydi**
+   (fail-closed — bo'sh parol bilan kirib bo'lmaydi). Botdagi tizim kirishi ham xuddi shu ENV'dan
+   o'qiydi, ya'ni bitta qiymat ikkala joyda ishlaydi.
 2. **➕ Yangi hisob** — ism-familiya kiritiladi, login/parol serverda avtomatik yaratiladi:
    - login: `<familiya>.<4 belgi>` — masalan `aliyev.k7m2`
    - parol: `xxxx-xxxx` — masalan `m7kq-9dxt` (chalkashadigan `0/O`, `1/l` belgilari yo'q)

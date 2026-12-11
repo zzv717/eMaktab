@@ -1,29 +1,68 @@
 // ---------------------------------------------------------------------------
-// 🔐 TIZIM BOSHQARUVI — maxfiy kirish (login + parol + tasdiqlash kodi).
+// 🔐 TIZIM BOSHQARUVI — ega (owner) kirishi: login + parol + tasdiqlash kodi.
 //
 // ⚠️ BU HAQDA FOYDALANUVCHILARGA HECH QACHON YOZILMAYDI:
 // yoriqnoma, registratsiya, xabarlar — hech joyda tilga olinmaydi.
 // Bot faqat "Parolni yuboring" / "Tasdiqlash kodini yuboring" deydi.
 //
-// Bu faylda faqat SHA-256 HASHLAR saqlanadi — o'zi matn yo'q.
-// Kalitlar generatsiya qilingan: 20+28+16 xonali tasodifiy belgilar.
+// Qiymatlar ENV'da saqlanadi (kodda EMAS):
+//   SYS_LOGIN      — maxfiy login
+//   SYS_PASS       — maxfiy parol
+//   SYS_2FA        — tasdiqlash kodi (2FA)
+//
+// Xavfsizlik uchun:
+//   • qiymatlar hech qayerga log'ga yozilmaydi;
+//   • solishtirish doimiy vaqtli (timingSafeEqual) — taxmin qilish qiyin;
+//   • ENV bo'sh bo'lsa kirish UMUMAN ishlamaydi (fail-closed) — "bo'sh parol"
+//     bilan kirib bo'lmaydi;
+//   • hashSecret() saqlanib qoldi (testlar va moslik uchun).
 // ---------------------------------------------------------------------------
 
-import { createHash } from "crypto";
+import { createHash, timingSafeEqual } from "crypto";
 import { db } from "@/db";
 import { botUsers, type BotUser } from "@/db/schema";
 import { eq } from "drizzle-orm";
 
-// sha256("<domain>:emaktab-sys:<qiymat>") — har bir maxfiyat uchun alohida domen
-export const SYS_LOGIN_HASH =
-  "d0cfd5b15cc66a96ed872208f9d68095d8f944b8645955a64d2b38eb79691655";
-export const SYS_PASS_HASH =
-  "724ed6fae4f053e908ebaf6dcf098fd1a145e65f4dfcf8d7872bf08c120f820b";
-export const SYS_2FA_HASH =
-  "daf96c911729e55b3771b9b6153da803b657175f382ac94563dc6171811e2800";
+export type SysSecretName = "login" | "pass" | "2fa";
+export type SysSecretDomain = SysSecretName;
 
-export function hashSecret(domain: "login" | "pass" | "2fa", value: string): string {
+const ENV_BY_DOMAIN: Record<SysSecretName, string> = {
+  login: "SYS_LOGIN",
+  pass: "SYS_PASS",
+  "2fa": "SYS_2FA",
+};
+
+// sha256("<domain>:emaktab-sys:<qiymat>") — hash (env qiymatidan ham, testlarda ham)
+export function hashSecret(domain: SysSecretDomain, value: string): string {
   return createHash("sha256").update(`${domain}:emaktab-sys:${value}`).digest("hex");
+}
+
+/** ENV'dagi maxfiy qiymat (yo'q bo'lsa null). */
+function secretFromEnv(name: SysSecretName): string | null {
+  const value = process.env[ENV_BY_DOMAIN[name]];
+  return value && value.trim() ? value.trim() : null;
+}
+
+/** ENV sozlanganmi (ega kirishi ishlaydimi?). */
+export function sysSecretsConfigured(): { ok: boolean; missing: SysSecretName[] } {
+  const missing = (Object.keys(ENV_BY_DOMAIN) as SysSecretName[]).filter((n) => !secretFromEnv(n));
+  return { ok: missing.length === 0, missing };
+}
+
+/**
+ * Kiritilgan qiymat ENV'dagi maxfiy qiymatga mos keladimi.
+ * ENV bo'sh bo'lsa — HAR DOIM false (fail-closed: bo'sh parol bilan kirish yo'q).
+ */
+export function checkSecret(name: SysSecretName, input: string | null | undefined): boolean {
+  const expected = secretFromEnv(name);
+  if (!expected) return false;
+  // Kiritilgan qiymat ham trim qilinadi (foydalanuvchi nusxa ko'chirganda bo'shliq qo'shilib qolishi mumkin).
+  const given = String(input ?? "").trim();
+  if (!given) return false;
+  // Doimiy vaqtli solishtirish (uzunliklar farq qilsa — hash ustida, ya'ni baribir).
+  const a = createHash("sha256").update(given).digest();
+  const b = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(a, b);
 }
 
 /** Tizim sessiyasi bormi (bot_users.sys_admin ustuni — o'quvchi ma'lumotlariga tegmaydi). */

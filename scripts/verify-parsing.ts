@@ -631,6 +631,32 @@ check("looksLikeName: ko'rish rad", !looksLikeName("Ko'rish"), true);
   check("sys: hash barqaror", hashSecret("login", "test123") === hashSecret("login", "test123"));
   check("sys: domenlar farqli", hashSecret("login", "x") !== hashSecret("2fa", "x"));
   check("sys: hash 64 belgi", hashSecret("pass", "y").length === 64);
+
+  // 🔐 ENV orqali ega kirishi (kodda hash yo'q)
+  const saSrc = readFileSync("src/lib/system-admin.ts", "utf8");
+  check("sys: ENV nomlari (SYS_LOGIN/SYS_PASS/SYS_2FA)", saSrc.includes('login: "SYS_LOGIN"') && saSrc.includes('pass: "SYS_PASS"') && saSrc.includes('"2fa": "SYS_2FA"'));
+  check("sys: kodda hardcode hash YO'Q", !/SYS_LOGIN_HASH\s*=\s*"/.test(saSrc) && !/SYS_PASS_HASH\s*=\s*"/.test(saSrc));
+  check("sys: doimiy vaqtli solishtirish", saSrc.includes("timingSafeEqual"));
+  check("sys: fail-closed (ENV bo'sh → false)", saSrc.includes("if (!expected) return false;"));
+
+  // Amaliy tekshiruv: ENV bo'sh → hech kim kirolmaydi
+  const sa = require("../src/lib/system-admin") as typeof import("../src/lib/system-admin");
+  delete process.env.SYS_LOGIN;
+  delete process.env.SYS_PASS;
+  delete process.env.SYS_2FA;
+  check("sys: ENV bo'sh → sozlanmagan deb topiladi", sa.sysSecretsConfigured().ok === false);
+  check("sys: ENV bo'sh → bo'sh parol bilan kirish YO'Q", sa.checkSecret("pass", "") === false && sa.checkSecret("login", "") === false);
+  check("sys: ENV bo'sh → har qanday qiymat rad", sa.checkSecret("login", "admin") === false);
+
+  // ENV o'rnatilganda ishlaydi
+  process.env.SYS_LOGIN = "ega-login-1";
+  process.env.SYS_PASS = "ega-parol-2";
+  process.env.SYS_2FA = "ega-kod-3";
+  check("sys: ENV to'liq → sozlangan", sa.sysSecretsConfigured().ok === true);
+  check("sys: to'g'ri login qabul qilinadi", sa.checkSecret("login", "ega-login-1") === true);
+  check("sys: bo'shliqlar trim qilinadi", sa.checkSecret("pass", "  ega-parol-2  ") === true);
+  check("sys: xato parol rad etiladi", sa.checkSecret("pass", "ega-parol-1") === false);
+  check("sys: domenlar aralashmaydi (2fa kodini parol sifatida)", sa.checkSecret("pass", "ega-kod-3") === false);
 }
 
 {
@@ -1520,7 +1546,11 @@ console.log("\n12) Ega hisoblari: login/parol generatsiyasi va 2FA oqimi");
   const ownerSrc = readFileSync("src/lib/owner-session.ts", "utf8");
   check("ega: owner_sid cookie", ownerSrc.includes('OWNER_COOKIE = "owner_sid"'));
   check("ega: 12 soatlik muddat", ownerSrc.includes("12 * 60 * 60 * 1000"));
-  check("ega: login+parol+2FA hashlari tekshiriladi", ownerSrc.includes('hashSecret("login"') && ownerSrc.includes('hashSecret("pass"') && ownerSrc.includes('hashSecret("2fa"'));
+  check(
+    "ega: login+parol+2FA checkSecret orqali tekshiriladi",
+    ownerSrc.includes('checkSecret("login"') && ownerSrc.includes('checkSecret("pass"') && ownerSrc.includes('checkSecret("2fa"'),
+  );
+  check("ega: ENV sozlanmagan bo'lsa aniq xabar", ownerSrc.includes("sysSecretsConfigured()") && ownerSrc.includes("SYS_LOGIN, SYS_PASS, SYS_2FA"));
   check("ega: httpOnly cookie", ownerSrc.includes("httpOnly: true as const"));
 
   // 12.10 Route fayllari mavjud
