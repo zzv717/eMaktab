@@ -526,6 +526,57 @@ console.log("\n7) Ega kirishi — ENV orqali maxfiy login/parol/2FA");
   ok(badCode.ok === false && badCode.error === "Tasdiqlash kodi xato", "xato 2FA → rad", badCode);
   ok(checkOwnerSecrets({ login: "ega-maxfiy-login", password: "ega-maxfiy-parol", code: "" }).ok === false, "2FA bo'sh → rad");
 
+  // 7.4b 🔍 Diagnostika: qaysi maydon mos kelmadi (qiymat oshkor qilinmaydi)
+  {
+    const { diagnoseOwnerInput } = await import("../../src/lib/owner-session");
+
+    // To'g'ri — hammasi ok, hint yo'q
+    const goodDiag = diagnoseOwnerInput({
+      login: "ega-maxfiy-login",
+      password: "ega-maxfiy-parol",
+      code: "123456",
+    });
+    ok(
+      goodDiag.loginOk && goodDiag.passOk && goodDiag.codeOk && goodDiag.hints.length === 0,
+      "diag: to'g'ri qiymatlar — hammasi ✅, hint yo'q",
+      goodDiag,
+    );
+
+    // Faqat parol xato (qisqaroq) — aynan parol aybdor deb ko'rsatiladi
+    const badPass = diagnoseOwnerInput({
+      login: "ega-maxfiy-login",
+      password: "ega",
+      code: "123456",
+    });
+    ok(badPass.loginOk && !badPass.passOk && badPass.codeOk, "diag: faqat parol ❌");
+    ok(
+      badPass.hints.some((h) => h.includes("Parol uzunligi mos emas")),
+      "diag: parol uzunligi haqida aniq maslahat",
+      badPass.hints,
+    );
+
+    // Uzunlik bir xil, belgilar boshqa (O↔0)
+    const sameLen = diagnoseOwnerInput({
+      login: "ega-maxfiy-Iogin", // oxirgi harf almashtirilgan
+      password: "ega-maxfiy-parol",
+      code: "123456",
+    });
+    ok(!sameLen.loginOk, "diag: uzunlik bir xil, belgilar boshqacha — login ❌");
+    ok(
+      sameLen.hints.some((h) => h.includes("O↔0")),
+      "diag: chalkash belgilar haqida maslahat",
+      sameLen.hints,
+    );
+
+    // Ma'lumot oshkor qilinmaydi: javobda haqiqiy qiymatlar yo'q
+    const leak = JSON.stringify(badPass);
+    ok(
+      !leak.includes("ega-maxfiy-parol") && !leak.includes("ega-maxfiy-login") && !leak.includes("123456"),
+      "diag: javobda HAQIQIY qiymatlar yo'q (faqat uzunlik)",
+      leak,
+    );
+  }
+
   // 7.5 Nusxa ko'chirishdagi bo'shliqlar
   ok(checkOwnerSecrets({ login: " ega-maxfiy-login ", password: " ega-maxfiy-parol ", code: " 123456 " }).ok === true, "bo'shliqlar e'tiborsiz qoldiriladi");
 

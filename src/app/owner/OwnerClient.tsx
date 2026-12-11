@@ -54,6 +54,15 @@ export default function OwnerClient() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // 🔍 Qaysi maydon mos kelmadi (qiymatlar ko'rsatilmaydi — faqat uzunlik/belgi).
+  const [diag, setDiag] = useState<{
+    loginOk: boolean;
+    passOk: boolean;
+    codeOk: boolean;
+    envLengths: { login: number; pass: number; code: number };
+    givenLengths: { login: number; pass: number; code: number };
+    hints: string[];
+  } | null>(null);
   const [notice, setNotice] = useState("");
   const [created, setCreated] = useState<Created | null>(null);
 
@@ -86,10 +95,16 @@ export default function OwnerClient() {
   const doLogin = async () => {
     setBusy(true);
     setError("");
-    const r = await api<{ ok: boolean; error?: string }>("/api/owner/login", { login, password, code }, "POST");
+    setDiag(null);
+    const r = await api<{
+      ok: boolean;
+      error?: string;
+      diag?: NonNullable<typeof diag>;
+    }>("/api/owner/login", { login, password, code }, "POST");
     setBusy(false);
     if (!r.ok) {
       setError(r.error ?? "Kirish rad etildi");
+      setDiag(r.diag ?? null);
       return;
     }
     setPassword("");
@@ -267,6 +282,40 @@ export default function OwnerClient() {
         )}
 
         {error && <p className="rounded-2xl bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}
+
+        {diag && (
+          <section className="rounded-2xl border border-slate-300 bg-slate-50 p-4">
+            <p className="text-sm font-semibold text-slate-800">🔍 Nima xato?</p>
+            <div className="mt-2 space-y-1.5 text-xs">
+              {(
+                [
+                  ["Login (SYS_LOGIN)", diag.loginOk, diag.envLengths.login, diag.givenLengths.login],
+                  ["Parol (SYS_PASS)", diag.passOk, diag.envLengths.pass, diag.givenLengths.pass],
+                  ["Kod (SYS_2FA)", diag.codeOk, diag.envLengths.code, diag.givenLengths.code],
+                ] as const
+              ).map(([label, okFlag, envLen, givenLen]) => (
+                <p key={label} className="flex items-start justify-between gap-2">
+                  <span className={okFlag ? "text-emerald-700" : "text-rose-700"}>
+                    {okFlag ? "✅" : "❌"} {label}
+                  </span>
+                  <span className="shrink-0 text-right text-slate-500">
+                    {envLen === 0 ? "serverda YO'Q" : `serverda ${envLen} · sizda ${givenLen}`}
+                  </span>
+                </p>
+              ))}
+            </div>
+            {diag.hints.length > 0 && (
+              <ul className="mt-2 space-y-1 border-t border-slate-200 pt-2 text-xs text-slate-600">
+                {diag.hints.map((h) => (
+                  <li key={h}>• {h}</li>
+                ))}
+              </ul>
+            )}
+            <p className="mt-2 text-[11px] text-slate-400">
+              Xavfsizlik: qiymatlarning o&apos;zi hech qachon ko&apos;rsatilmaydi — faqat uzunlik.
+            </p>
+          </section>
+        )}
 
         <section className={`${card} space-y-3`}>
           <input
