@@ -269,6 +269,7 @@ export default function AppClient() {
         profile?: Profile;
         message?: string;
         botUrl?: string;
+        error?: string;
       }>("/api/pwa/account/status");
       if (r.ok && r.state === "ok" && r.profile) {
         setProfile(r.profile);
@@ -279,6 +280,31 @@ export default function AppClient() {
       }
       if (r.state === "invalid" || r.state === "bind" || r.state === "error") {
         setConfirmMsg(r.message ?? "eMaktab login/paroli eskirgan — qayta kiring.");
+        setConfirmBusy(false);
+        return false;
+      }
+      if (r.state === "captcha") {
+        setConfirmMsg(
+          r.message ??
+            "eMaktab rasmli kod (captcha) so'rayapti — 1–2 daqiqadan keyin «Tasdiqladim» ni bosing.",
+        );
+        setConfirmBusy(false);
+        return false;
+      }
+      if (r.state === "unknown" || r.state === "pending") {
+        setConfirmMsg(
+          r.message ||
+            "Hali tasdiqlanmagan. Telegramda botga kirib telefon raqamni tasdiqlang — shu oyna o'zi yopiladi.",
+        );
+        setConfirmBusy(false);
+        return false;
+      }
+      // ok:false (masalan sessiya yo'q) — jim qolmaymiz, aniq aytamiz.
+      if (!r.ok) {
+        setConfirmMsg(
+          r.error ??
+            "Tasdiqlash holatini tekshirib bo'lmadi. «🔄 Tasdiqladim — qayta tekshirish» ni bosing yoki qaytadan kiring.",
+        );
         setConfirmBusy(false);
         return false;
       }

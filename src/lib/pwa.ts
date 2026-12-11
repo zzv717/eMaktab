@@ -478,6 +478,11 @@ async function saveSessionCookies(login: string, cookies: Record<string, string>
 // ---------------------------------------------------------------------------
 
 const sessCache = new Map<string, { session: EmaktabSession; exp: number }>();
+
+/** Sessiya keshini tozalash (testlar va hisob yangilanganda). */
+export function invalidatePwaSessionCache(): void {
+  sessCache.clear();
+}
 const SESS_CACHE_TTL = 20 * 60 * 1000;
 
 /** Botdagi openSession bilan bir xil: kesh → saqlangan cookie → to'liq login. */

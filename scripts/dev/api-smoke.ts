@@ -581,6 +581,84 @@ console.log("\n7) Ega kirishi — ENV orqali maxfiy login/parol/2FA");
   delete process.env.SYS_2FA;
 }
 
+// --- 8) 🐞 REGRESSIYA: 2FA oynasi o'zi yopilishi (sessiya berilishi kerak) ---
+console.log("\n8) 2FA oynasi — sessiya oqimi (regressiya)");
+{
+  // Izolyatsiya: oldingi guruhlardan qolgan eMaktab sessiyalarini tozalaymiz,
+  // aks holda "saqlangan cookie" 2FA'ni chetlab o'tadi (test ifloslanadi).
+  DB.pwa_accounts.length = 0;
+  const { invalidatePwaSessionCache } = await import("../../src/lib/pwa");
+  invalidatePwaSessionCache();
+
+  const created = await userAccountsMod.createAccount({ fullName: "Tasdiq Ustoz", role: "teacher" });
+  ok(created.ok === true, "hisob yaratildi (2FA testi)");
+  if (created.ok) {
+    // eMaktab hisobini bog'laymiz (ega paneli kabi)
+    // Diqqat: 2-guruhda `ali1` paroli "yangi-parol" ga almashtirilgan (setPassword).
+    await userAccountsMod.verifyEmaktabAndAttach(created.account.id, "ali1", "yangi-parol");
+
+    // 8.1 2FA yoqilgan holatda kirish
+    emaktab.setNeeds2fa("ali1");
+    const res = await accountLoginRoute.POST(
+      makeReq("/api/pwa/account/login", { login: created.account.login, password: created.password }) as never,
+    );
+    const json = (await res.json()) as Record<string, unknown>;
+    ok(json.needs2fa === true, "2FA: needs2fa qaytadi", json);
+
+    // 🔑 ENG MUHIM: shu javobda sessiya cookie bo'lishi SHART —
+    // aks holda status route 401 beradi va oyna o'zi yopilmaydi.
+    const setCookie = res.headers.get("set-cookie") ?? "";
+    ok(setCookie.includes("pwa_sid="), "2FA javobida pwa_sid cookie beriladi (oyna o'zi yopilishi uchun)");
+
+    // 8.2 Shu sessiya bilan status → pending (401 EMAS!)
+    const cookieValue = /pwa_sid=([^;]+)/.exec(setCookie)?.[1] ?? "";
+    const statusReq = new Request("http://localhost/api/pwa/account/status", {
+      headers: { cookie: `pwa_sid=${cookieValue}` },
+    });
+    Object.assign(statusReq, {
+      cookies: { get: (n: string) => (n === "pwa_sid" ? { value: decodeURIComponent(cookieValue) } : undefined) },
+      nextUrl: { pathname: "/api/pwa/account/status", searchParams: new URLSearchParams() },
+    });
+    const st = await accountStatusRoute.GET(statusReq as never);
+    const stJson = (await st.json()) as Record<string, unknown>;
+    ok(st.status === 200, "2FA kutish sessiyasi bilan status — 200 (401 emas)", { status: st.status, stJson });
+    ok(stJson.state === "pending", "2FA: holat 'pending'", stJson);
+
+    // 8.3 Tasdiqlangach → ok (avtomatik kirish)
+    emaktab.setNeeds2fa("ali1", false);
+    const stOk = await accountStatusRoute.GET(statusReq as never);
+    const stOkJson = (await stOk.json()) as Record<string, unknown>;
+    ok(stOkJson.state === "ok" && Boolean(stOkJson.profile), "tasdiqlangach status 'ok' + profil", stOkJson);
+    ok(Boolean(stOk.headers.get("set-cookie")?.includes("pwa_sid=")), "tasdiqlangach to'liq sessiya beriladi");
+  }
+
+  // 8.4 Oddiy (ega hisobisiz) yo'l: 2FA so'ralsa login pwa_accounts'da saqlanadi
+  const { saveAccount } = await import("../../src/lib/pwa");
+  await saveAccount("ustoz", "ustoz-pass", {
+    login: "ustoz",
+    name: "Ustoz Ustozov",
+    role: "teacher",
+    school: "1-maktab",
+    group: "9-A",
+  });
+  const legacySession = { login: "ustoz", name: "Ustoz Ustozov", role: "teacher", school: "1-maktab", group: "9-A" };
+  emaktab.setNeeds2fa("ustoz");
+  const legacySt = await accountStatusRoute.GET(
+    makeReq("/api/pwa/account/status", undefined, legacySession) as never,
+  );
+  const legacyJson = (await legacySt.json()) as Record<string, unknown>;
+  ok(
+    legacySt.status === 200 && legacyJson.state === "pending",
+    "oddiy yo'l: 'unknown' emas, 'pending' (login/parol saqlangandan qayta tekshiriladi)",
+    { status: legacySt.status, legacyJson },
+  );
+
+  emaktab.setNeeds2fa("ustoz", false);
+  const legacyOk = await accountStatusRoute.GET(makeReq("/api/pwa/account/status", undefined, legacySession) as never);
+  const legacyOkJson = (await legacyOk.json()) as Record<string, unknown>;
+  ok(legacyOkJson.state === "ok" && Boolean(legacyOkJson.profile), "oddiy yo'l: tasdiqlangach 'ok'", legacyOkJson);
+}
+
 console.log(`\nNatija: ${passed} ta tekshiruv o'tdi`);
 }
 
