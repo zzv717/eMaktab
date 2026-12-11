@@ -710,6 +710,32 @@ console.log("\n8) 2FA oynasi — sessiya oqimi (regressiya)");
   ok(legacyOkJson.state === "ok" && Boolean(legacyOkJson.profile), "oddiy yo'l: tasdiqlangach 'ok'", legacyOkJson);
 }
 
+// --- 9) 🗄 BAZA XATOSI — 500 emas, aniq xabar ---
+console.log("\n9) Baza xatosi — tushunarli xabar");
+{
+  const { describeAccountDbError } = await import("../../src/lib/user-accounts");
+  const cases: Array<[string, string, string]> = [
+    [
+      'relation "user_accounts" does not exist',
+      "migratsiya qilinmagan",
+      "jadval yo'q → migratsiya havolasi",
+    ],
+    [
+      'column "password_enc" of relation "user_accounts" does not exist',
+      "migratsiyani qayta ishga tushiring",
+      "ustun yo'q → migratsiya",
+    ],
+    ["connect ECONNREFUSED 127.0.0.1:5432", "DATABASE_URL", "ulanish yo'q → DATABASE_URL"],
+    ["ENCRYPTION_KEY is required to encrypt", "ENCRYPTION_KEY", "kalit yo'q → ENCRYPTION_KEY"],
+    ['duplicate key value violates unique constraint', "allaqachon band", "dublikat → login band"],
+  ];
+  for (const [raw, expect, name] of cases) {
+    const msg = describeAccountDbError(new Error(raw));
+    ok(msg.includes(expect), `db: ${name}`, msg);
+  }
+  ok(describeAccountDbError(new Error("boshqa xato")).length > 0, "db: noma'lum xato ham matn qaytaradi");
+}
+
 console.log(`\nNatija: ${passed} ta tekshiruv o'tdi`);
 }
 

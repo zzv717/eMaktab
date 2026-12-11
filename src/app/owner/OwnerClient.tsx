@@ -65,6 +65,8 @@ export default function OwnerClient() {
   } | null>(null);
   const [notice, setNotice] = useState("");
   const [created, setCreated] = useState<Created | null>(null);
+  // Baza/migratsiya muammosi (500 o'rniga aniq ko'rsatma)
+  const [dbErr, setDbErr] = useState("");
 
   // Yangi hisob formasi
   const [fName, setFName] = useState("");
@@ -75,8 +77,13 @@ export default function OwnerClient() {
   const [verifyMsg, setVerifyMsg] = useState("");
 
   const loadAccounts = useCallback(async () => {
-    const r = await api<{ ok: boolean; accounts?: Account[]; error?: string }>("/api/owner/accounts");
-    if (r.ok && r.accounts) setAccounts(r.accounts);
+    const r = await api<{ ok: boolean; accounts?: Account[]; error?: string; db?: boolean }>("/api/owner/accounts");
+    if (r.ok && r.accounts) {
+      setAccounts(r.accounts);
+      setDbErr("");
+      return;
+    }
+    if (r.db) setDbErr(r.error ?? "Baza xatosi");
     else if (r.error) setError(r.error);
   }, []);
 
@@ -122,9 +129,11 @@ export default function OwnerClient() {
     setError("");
     setNotice("");
     setVerifyMsg("");
+    setDbErr("");
     const r = await api<{
       ok: boolean;
       error?: string;
+      db?: boolean;
       account?: Account;
       password?: string;
       roleWarn?: string | null;
@@ -137,7 +146,8 @@ export default function OwnerClient() {
     }, "POST");
     setBusy(false);
     if (!r.ok || !r.account || !r.password) {
-      setError(r.error ?? "Yaratib bo'lmadi");
+      if (r.db) setDbErr(r.error ?? "Baza xatosi");
+      else setError(r.error ?? "Yaratib bo'lmadi");
       return;
     }
     setCreated({ login: r.account.login, password: r.password, fullName: r.account.fullName });
@@ -371,6 +381,31 @@ export default function OwnerClient() {
 
       {error && <p className="rounded-2xl bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}
       {notice && <p className="whitespace-pre-line rounded-2xl bg-emerald-50 p-3 text-sm text-emerald-700">{notice}</p>}
+
+      {dbErr && (
+        <section className="rounded-2xl border border-amber-300 bg-amber-50 p-4">
+          <p className="text-sm font-semibold text-amber-900">🗄 Baza tayyor emas</p>
+          <p className="mt-1 text-xs text-amber-800">{dbErr}</p>
+          <p className="mt-2 text-xs text-amber-800">
+            <b>Nima qilish kerak:</b> brauzerda quyidagi havolani oching (bir marta yetarli):
+          </p>
+          <code className="mt-1 block break-all rounded-lg bg-white p-2 text-[11px] text-slate-700">
+            /api/admin/migrate-schema?secret=TELEGRAM_WEBHOOK_SECRET
+          </code>
+          <p className="mt-1 text-[11px] text-amber-700">
+            &lt;TELEGRAM_WEBHOOK_SECRET&gt; o&apos;rniga Vercel&apos;dagi haqiqiy qiymatni yozing.
+            Agar unutilgan bo&apos;lsa — Vercel → Settings → Environment Variables dan ko&apos;ring.
+          </p>
+          <button
+            className={`${btn} mt-2 w-full border border-amber-400 text-amber-900`}
+            onClick={() => {
+              void loadAccounts();
+            }}
+          >
+            🔄 Qayta urinish
+          </button>
+        </section>
+      )}
 
       {created && (
         <section className={`${card} border-2 border-teal-600`}>

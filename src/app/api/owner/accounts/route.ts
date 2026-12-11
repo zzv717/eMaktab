@@ -14,6 +14,7 @@ import { readOwner } from "@/lib/owner-session";
 import {
   attachEmaktabCredentials,
   createAccount,
+  describeAccountDbError,
   listAccounts,
   revokeAccount,
   rotatePassword,
@@ -29,8 +30,16 @@ function deny() {
 
 export async function GET(req: NextRequest) {
   if (!readOwner(req)) return deny();
-  const accounts = await listAccounts();
-  return NextResponse.json({ ok: true, accounts });
+  try {
+    const accounts = await listAccounts();
+    return NextResponse.json({ ok: true, accounts });
+  } catch (error) {
+    // 500 o'rniga aniq sabab (jadval yo'q / URL xato / h.k.)
+    return NextResponse.json(
+      { ok: false, error: describeAccountDbError(error), db: true },
+      { status: 503 },
+    );
+  }
 }
 
 type Body = {
@@ -46,6 +55,17 @@ type Body = {
 
 export async function POST(req: NextRequest) {
   if (!readOwner(req)) return deny();
+  try {
+    return await handlePost(req);
+  } catch (error) {
+    return NextResponse.json(
+      { ok: false, error: describeAccountDbError(error), db: true },
+      { status: 503 },
+    );
+  }
+}
+
+async function handlePost(req: NextRequest) {
 
   let body: Body;
   try {
