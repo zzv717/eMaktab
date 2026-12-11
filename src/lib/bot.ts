@@ -13,7 +13,7 @@
 //    yana login so'raydigan holatga qaytadi.
 // ============================================================================
 
-import { and, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { db, logError, logEvent } from "@/db";
 import {
   botUsers,
@@ -1038,6 +1038,155 @@ async function handleMessage(message: TelegramMessage) {
       `❌ ${escapeHtml(result.message)}\n\nQaytadan eMaktab <b>login</b>ini yuboring (yoki /cancel bilan bekor qiling).`,
       { replyMarkup: cancelKeyboard() },
     );
+    return;
+  }
+
+  // --- ➕ Yangi login/parol qo'shish (sinf kabineti → "Yangi login/parol qo'shish") ---
+  if (user.state === "m_new_login" || user.state === "m_new_password") {
+    let ctx: { kind: "student" | "parent"; classId: string } | null = null;
+    try {
+      if (user.tempSessionEnc) {
+        ctx = JSON.parse(decryptSecret(user.tempSessionEnc)) as { kind: "student" | "parent"; classId: string };
+      }
+    } catch {
+      ctx = null;
+    }
+    if (!ctx) {
+      await resetState(from.id);
+      await sendMessage(chatId, "⚠️ Jarayon ma'lumotlari topilmadi — qaytadan urinib ko'ring.", {
+        replyMarkup: isAuthenticated(user) ? menuFor(user) : mainMenuKeyboard(false),
+      });
+      return;
+    }
+
+    if (user.state === "m_new_login") {
+      if (!text || text.startsWith("/")) {
+        await sendMessage(chatId, "Iltimos, eMaktab <b>login</b>ini matn sifatida yuboring.", {
+          replyMarkup: cancelKeyboard(),
+        });
+        return;
+      }
+      await deleteMessage(chatId, message.message_id);
+      await db
+        .update(botUsers)
+        .set({ tempLogin: text.trim(), state: "m_new_password", updatedAt: new Date() })
+        .where(eq(botUsers.telegramId, from.id));
+      await sendMessage(
+        chatId,
+        "🔒 Endi eMaktab <b>parol</b>ini yuboring.\n\n" +
+          "⚠️ <i>Xavfsizlik uchun bu xabar avtomatik o'chiriladi va parol shifrlanib saqlanadi.</i>",
+        { replyMarkup: cancelKeyboard() },
+      );
+      return;
+    }
+
+    // m_new_password — haqiqiy eMaktab bilan tekshirib saqlaymiz.
+    const login = (user.tempLogin ?? "").trim().toLowerCase();
+    await deleteMessage(chatId, message.message_id);
+    if (!login || !text) {
+      await resetState(from.id);
+      await sendMessage(chatId, "⚠️ Login yoki parol topilmadi — qaytadan boshlang.", {
+        replyMarkup: isAuthenticated(user) ? menuFor(user) : mainMenuKeyboard(false),
+      });
+      return;
+    }
+
+    const progress = await startProgress(chatId, "eMaktab bilan tekshirilmoqda");
+    const result = await loginEmaktab(login, text);
+    const kindLabel = ctx.kind === "student" ? "O'quvchi" : "Ota-ona";
+    const actCallback = ctx.kind === "parent" ? `cab:act_parents:${ctx.classId}` : `cab:act_students:${ctx.classId}`;
+    const newCallback = ctx.kind === "parent" ? `cab:new_login:p:${ctx.classId}` : `cab:new_login:s:${ctx.classId}`;
+
+    if (result.status === "ok") {
+      // Mavjud yozuvni yangilaymiz (shu login allaqachon saqlangan bo'lsa) yoki yangi qo'shamiz.
+      const fullName = result.session.fullName || login;
+      const existing = await db
+        .select()
+        .from(memberAccounts)
+        .where(
+          and(
+            eq(memberAccounts.teacherTelegramId, from.id),
+            eq(memberAccounts.kind, ctx.kind),
+            sql`lower(${memberAccounts.emaktabLogin}) = ${login}`,
+          ),
+        );
+      if (existing.length > 0) {
+        await db
+          .update(memberAccounts)
+          .set({
+            emaktabLogin: login,
+            emaktabPasswordEnc: encryptSecret(text),
+            fullName,
+            classId: ctx.classId || existing[0].classId,
+            activatedAt: new Date(),
+            lastCheckAt: new Date(),
+            lastStatus: "ok",
+            lastError: null,
+            updatedAt: new Date(),
+          })
+          .where(eq(memberAccounts.id, existing[0].id));
+      } else {
+        await db.insert(memberAccounts).values({
+          teacherTelegramId: from.id,
+          classId: ctx.classId || null,
+          memberId: null,
+          kind: ctx.kind,
+          fullName,
+          emaktabLogin: login,
+          emaktabPasswordEnc: encryptSecret(text),
+          activatedAt: new Date(),
+          lastCheckAt: new Date(),
+          lastStatus: "ok",
+        });
+      }
+      await resetState(from.id);
+      await finishProgress(chatId, progress, "Yangi login/parol");
+      await sendLong(
+        chatId,
+        `✅ <b>Muvaffaqiyatli qo'shildi!</b>\n\n` +
+          `👤 ${escapeHtml(fullName)} (${escapeHtml(kindLabel)})\n` +
+          `🔐 Login: <code>${escapeHtml(login)}</code>\n` +
+          `🔒 Parol: <b>${"•".repeat(6)}</b> <i>(shifrlab saqlandi — ko'rsatilmaydi)</i>\n\n` +
+          `Endi "Barchasini faollashtirish" bosilganda shu login/parol bilan avtomatik kiriladi.`,
+        kb([
+          [{ text: "➕ Yana bittasini qo'shish", callback_data: newCallback }],
+          [{ text: "🔁 Faollashtirishni boshlash", callback_data: actCallback }],
+          [{ text: "⬅️ Sinf kabineti", callback_data: `cab:refresh:${ctx.classId}` }],
+          [{ text: "🏠 Asosiy menyu", callback_data: "menu:home" }],
+        ]),
+      );
+      return;
+    }
+
+    // Xato — login yoki parol xato / captcha.
+    await failProgress(chatId, progress, "Yangi login/parol");
+    if (result.status === "invalid_credentials") {
+      await db
+        .update(botUsers)
+        .set({ state: "m_new_login", tempLogin: null, updatedAt: new Date() })
+        .where(eq(botUsers.telegramId, from.id));
+      await sendMessage(
+        chatId,
+        `❌ <b>Login yoki parol xato.</b>\n\nQaytadan eMaktab <b>login</b>ini yuboring (yoki /cancel bilan bekor qiling).`,
+        { replyMarkup: cancelKeyboard() },
+      );
+      return;
+    }
+    if (result.status === "captcha_required") {
+      await resetState(from.id);
+      await sendMessage(
+        chatId,
+        "⚠️ eMaktab rasmli kod (captcha) so'radi — hozircha avtomatik kira olmadik.\n" +
+          "1–2 daqiqadan keyin qaytadan urinib ko'ring.",
+        { replyMarkup: isAuthenticated(user) ? menuFor(user) : mainMenuKeyboard(false) },
+      );
+      return;
+    }
+    await failProgress(chatId, progress, "Yangi login/parol");
+    await resetState(from.id);
+    await sendMessage(chatId, `⚠️ ${escapeHtml(result.message || "eMaktabga ulanib bo'lmadi")}`, {
+      replyMarkup: isAuthenticated(user) ? menuFor(user) : mainMenuKeyboard(false),
+    });
     return;
   }
 
@@ -4257,6 +4406,32 @@ async function handleCallback(cb: TelegramCallbackQuery) {
   }
   if (data.startsWith("cab:act_parents:")) {
     await runActivation(chatId, fresh, "parent", data.slice("cab:act_parents:".length));
+    return;
+  }
+
+  if (data.startsWith("cab:new_login:")) {
+    // ✅ Yangi login/parol qo'shish: cab:new_login:{k}:{classId}
+    const parts = data.split(":");
+    const newKind: "student" | "parent" = parts[2] === "p" ? "parent" : "student";
+    const newClassId = parts[3] ?? "";
+    const kindLabel = newKind === "student" ? "O'quvchi" : "Ota-ona";
+    await db
+      .update(botUsers)
+      .set({
+        state: "m_new_login",
+        tempLogin: null,
+        tempSessionEnc: encryptSecret(JSON.stringify({ kind: newKind, classId: newClassId })),
+        updatedAt: new Date(),
+      })
+      .where(eq(botUsers.telegramId, fresh.telegramId));
+    await showView(
+      cb,
+      `➕ <b>Yangi login/parol qo'shish</b> — ${escapeHtml(kindLabel)}\n\n` +
+        `eMaktab <b>login</b>ini yuboring:\n\n` +
+        `<i>Login va parol haqiqiy eMaktab bilan tekshiriladi. To'g'ri bo'lsa shifrlab saqlanadi ` +
+        `va "Barchasini faollashtirish"da ishlatiladi.</i>`,
+      cancelKeyboard(),
+    );
     return;
   }
 

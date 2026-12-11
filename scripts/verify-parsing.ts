@@ -70,6 +70,15 @@ import { hhmmToMinutes, minutesToHHMM, parseDays, parseTestDraft, testSourceLabe
 import { localQuestion } from "../src/lib/ai";
 import { hashSecret } from "../src/lib/system-admin";
 import { safeTgText } from "../src/lib/tg-text";
+import {
+  activationSummary,
+  matchAccountsToMembers,
+  namesLikelyMatch,
+  normalizeName,
+  reasonLabel,
+  summaryNotes,
+  PASSWORD_MASK,
+} from "../src/lib/activation-utils";
 
 let passed = 0;
 let failed = 0;
@@ -1247,6 +1256,194 @@ check("looksLikeName: ko'rish rad", !looksLikeName("Ko'rish"), true);
   check("auth: /me sessiya xatosi hali ham tashlanadi (apiGet default)", src.includes("if (opts?.allowAuthStatus) return") && src.includes('const meRes = await apiGet(cookies, "/api/v2/users/me");'));
   check("auth: /context va /children ixtiyoriy (allowAuthStatus), sessiyani tekshirmaydi", src.includes('"/api/v2/users/me/context", undefined, WEB_BASE, {') && src.includes('"/api/v2/users/me/children", undefined, WEB_BASE, {'));
   check("login: brauzer rejimi birinchi sinaladi (captcha maydonlari bo'sh bilan)", src.includes('mode: "browser"') && src.includes('fields["Captcha.Input"] = ""') && src.indexOf('mode: "browser"') < src.indexOf('mode: "plain" }'));
+}
+
+
+// ✅ Faollashtirish (o'quvchi / ota-ona login-parol bo'limi) — sof mantiq
+{
+  console.log("\n✅ Faollashtirish: ism solishtirish va ro'yxat bog'lash");
+
+  check("ism: katta/kichik harf va bo'shliqlar farq qilmaydi", normalizeName("  Ali  VALIYEV ") === "ali valiyev");
+  check("ism: apostroflar (ʻ ʼ ') olib tashlanadi", normalizeName("Oʻktamjon") === "oktamjon");
+  check("ism: to'liq teng ism mos", namesLikelyMatch("Ali Valiyev", "ali valiyev") === true);
+  check("ism: qisqartirilgan F.I.Sh. mos (2 token)", namesLikelyMatch("Ali Valiyev", "Valiyev Ali Qobil o'g'li") === true);
+  check("ism: bitta token — faqat tenglik", namesLikelyMatch("Ali", "Ali Valiyev") === false);
+  check("ism: butunlay boshqa ism mos emas", namesLikelyMatch("Ali Valiyev", "Zafar Karimov") === false);
+  check("ism: bo'sh qiymat mos emas", namesLikelyMatch("", "Ali Valiyev") === false);
+
+  const members = [
+    { memberId: "101", fullName: "Ali Valiyev" },
+    { memberId: "102", fullName: "Zarina Karimova" },
+    { memberId: "103", fullName: "Bekzod Tursunov" },
+    { memberId: "104", fullName: "Malika Yusupova" },
+  ];
+  const accounts = [
+    { id: 1, memberId: "101", fullName: "Ali Valiyev" }, // aniq memberId
+    { id: 2, memberId: null, fullName: "karimova zarina" }, // faqat ism bilan
+    { id: 3, memberId: null, fullName: "Begona Odam" }, // hech kimga mos emas
+  ];
+  const { pairs, unmatched } = matchAccountsToMembers(members, accounts);
+  check("bog'lash: memberId bo'yicha topiladi", pairs[0].account?.id === 1, pairs[0]);
+  check("bog'lash: memberId yo'q — ism bo'yicha topiladi", pairs[1].account?.id === 2, pairs[1]);
+  check("bog'lash: logini yo'q a'zo — null", pairs[2].account === null, pairs[2]);
+  check("bog'lash: bog'lanmagan login alohida qaytadi", unmatched.length === 1 && unmatched[0].id === 3, unmatched);
+
+  const duplicated = matchAccountsToMembers(
+    [{ memberId: "201", fullName: "Ali Valiyev" }],
+    [
+      { id: 10, memberId: null, fullName: "Ali Valiyev" },
+      { id: 11, memberId: null, fullName: "Ali Valiyev" },
+    ],
+  );
+  check("bog'lash: bitta login ikki marta ishlatilmaydi", duplicated.pairs[0].account?.id === 10 && duplicated.unmatched.length === 1);
+
+  console.log("\n✅ Faollashtirish: hisobot (24 tadan 21 tasi kirdi)");
+  const makeResults = (okCount: number, invalidCount: number) => [
+    ...Array.from({ length: okCount }, (_, i) => ({
+      memberId: `ok-${i}`,
+      fullName: `O'quvchi ${i}`,
+      login: `login${i}`,
+      accountId: i + 1,
+      ok: true,
+      reason: "ok" as const,
+    })),
+    ...Array.from({ length: invalidCount }, (_, i) => ({
+      memberId: `bad-${i}`,
+      fullName: `Xato ${i}`,
+      login: `bad${i}`,
+      accountId: 100 + i,
+      ok: false,
+      reason: "invalid" as const,
+    })),
+  ];
+
+  const full = activationSummary("student", 24, makeResults(24, 0));
+  check("hisobot: 24/24 — sarlavha to'g'ri", full.headline === "🎉 24 ta o'quvchidan 24 tasi kirdi", full.headline);
+  check("hisobot: 24/24 — hammasi kirdi", full.complete && full.ok === 24 && full.invalid === 0);
+
+  const partial = activationSummary("student", 24, makeResults(21, 3));
+  check("hisobot: 24 tadan 21 — sarlavha to'g'ri", partial.headline === "24 ta o'quvchidan 21 tasi kirdi", partial.headline);
+  check("hisobot: 3 tasi login/parol xato", partial.invalid === 3 && !partial.complete);
+  check(
+    "hisobot: izohda '3 tasida login yoki parol xato'",
+    summaryNotes(partial).some((n) => n === "3 tasida login yoki parol xato"),
+    summaryNotes(partial),
+  );
+
+  const parents = activationSummary("parent", 10, [
+    { memberId: "p1", fullName: "Ota-ona 1", login: "p1", accountId: 1, ok: true, reason: "ok" },
+    { memberId: "p2", fullName: "Ota-ona 2", login: "p2", accountId: 2, ok: false, reason: "captcha" },
+    { memberId: "p3", fullName: "Ota-ona 3", login: null, accountId: null, ok: false, reason: "no_login" },
+  ]);
+  check("hisobot: ota-onalar uchun 'ota-onadan'", parents.headline === "10 ta ota-onadan 1 tasi kirdi", parents.headline);
+  check("hisobot: captcha va login/parolsiz alohida sanaladi", parents.captcha === 1 && parents.noLogin === 1);
+  check("hisobot: tekshirilmaganlar soni", summaryNotes(parents).some((n) => n === "7 tasi tekshirilmadi"), summaryNotes(parents));
+  check("hisobot: captcha izohi", summaryNotes(parents).some((n) => n.includes("captcha")), summaryNotes(parents));
+
+  console.log("\n✅ Faollashtirish: xavfsizlik va sabab yorliqlari");
+  check("xavfsizlik: parol niqobi — doimiy, uzunlikni oshkor qilmaydi", PASSWORD_MASK === "••••••");
+  check("xavfsizlik: parol niqobi login/parol uzunligidan qat'i nazar bir xil", PASSWORD_MASK.length === 6);
+  check("sabab: invalid → 'login yoki parol xato'", reasonLabel("invalid") === "login yoki parol xato");
+  check("sabab: ok → bo'sh yorliq", reasonLabel("ok") === "");
+
+  // API va UI manbalari: parol hech qachon client'ga qaytmaydi.
+  const rosterSrc = readFileSync(new URL("../src/lib/pwa-activation.ts", import.meta.url), "utf-8");
+  check(
+    "manba: ro'yxatda parol qaytarilmaydi (faqat hasPassword)",
+    rosterSrc.includes("hasPassword: Boolean(acc?.emaktabPasswordEnc)") && !rosterSrc.includes("password: decryptSecret"),
+  );
+  check("manba: login eMaktab bilan tekshiriladi", rosterSrc.includes("const res = await loginEmaktab(login, password)"));
+  check(
+    "manba: login/parol xato — aniq xabar",
+    rosterSrc.includes("Login yoki parol xato"),
+  );
+  check(
+    "manba: parol AES bilan shifrlanib saqlanadi",
+    rosterSrc.includes("emaktabPasswordEnc: encryptSecret(password)"),
+  );
+  check("manba: bot/PWA yozuvlari 0 bo'yicha aralashmaydi", rosterSrc.includes("telegramId > 0 ? or(byLogin"));
+  const memberRoute = readFileSync(new URL("../src/app/api/pwa/activate/member/route.ts", import.meta.url), "utf-8");
+  const saveResponse = memberRoute.slice(memberRoute.lastIndexOf("return NextResponse.json({"));
+  check(
+    "API: save javobi faqat account/role/roleWarn — parol maydoni yo'q",
+    saveResponse.includes("account: r.data.account") &&
+      !/\bpassword\b/.test(saveResponse) &&
+      !/passwordEnc/.test(saveResponse),
+    saveResponse.slice(0, 200),
+  );
+  const runRoute = readFileSync(new URL("../src/app/api/pwa/activate/run/route.ts", import.meta.url), "utf-8");
+  check("API: run bo'laklarga bo'linadi (remaining)", runRoute.includes("remaining"));
+  const panelSrc = readFileSync(new URL("../src/app/app/ActivationPanel.tsx", import.meta.url), "utf-8").replace(
+    /&apos;/g,
+    "'",
+  );
+  check(
+    "UI: ikkala bo'lim — o'quvchilar va ota-onalar",
+    panelSrc.includes("O'quvchilarni faollashtirish") && panelSrc.includes("Ota-onalarni faollashtirish"),
+  );
+  check(
+    "UI: 'Yangi login/parol qo'shish' va 'Barchasini faollashtirish'",
+    panelSrc.includes("Yangi login/parol qo'shish") && panelSrc.includes("Barchasini faollashtirish"),
+  );
+  check("UI: parol yashirin (niqob) va tahrirlash tugmasi", panelSrc.includes("PASSWORD_MASK") && panelSrc.includes("✏️ Login/parolni tahrirlash"));
+  check("UI: xato sababi ustiga bosiladi (akkordeon)", panelSrc.includes("setOpenId"));
+}
+
+// 🤖 Bot: sinf kabinetidagi "Yangi login/parol qo'shish" oqimi
+{
+  console.log("\n🤖 Bot: yangi login/parol qo'shish tugmasi");
+  const tgSrc = readFileSync(new URL("../src/lib/telegram.ts", import.meta.url), "utf-8");
+  check(
+    "klaviatura: ikkita yangi login/parol tugmasi (o'quvchi + ota-ona)",
+    tgSrc.includes("cab:new_login:s:") && tgSrc.includes("cab:new_login:p:"),
+  );
+  const botSrc = readFileSync(new URL("../src/lib/bot.ts", import.meta.url), "utf-8");
+  check("oqim: callback handler mavjud", botSrc.includes('data.startsWith("cab:new_login:")'));
+  check(
+    "oqim: login → parol → haqiqiy eMaktab tekshiruvi",
+    botSrc.includes('state: "m_new_login"') &&
+      botSrc.includes('user.state === "m_new_login" || user.state === "m_new_password"') &&
+      botSrc.includes("const result = await loginEmaktab(login, text);"),
+  );
+  check("oqim: xato bo'lsa — 'Login yoki parol xato'", botSrc.includes("❌ <b>Login yoki parol xato.</b>"));
+  check(
+    "oqim: muvaffaqiyatli — shifrlab saqlanadi",
+    botSrc.includes('You are') === false &&
+      botSrc.includes("emaktabPasswordEnc: encryptSecret(text)") &&
+      botSrc.includes("✅ <b>Muvaffaqiyatli qo'shildi!</b>"),
+  );
+  check(
+    "xavfsizlik: parol xabari chatdan o'chiriladi",
+    botSrc.includes('if (user.state === "m_new_password")') || botSrc.includes('await deleteMessage(chatId, message.message_id);'),
+  );
+}
+
+// 🏫 Sinf a'zolari: "peopleS" namunasi "peopleSmall" ni ham ushlamasligi kerak
+{
+  console.log("\n🏫 Sinf ro'yxati: ul class token chegarasi");
+  const src = readFileSync(new URL("../src/lib/emaktab.ts", import.meta.url), "utf-8");
+  // Prod kodidagi bir xil regex bilan tekshiramiz (extractMembersByUlClass ichida).
+  const ulRe = (ulClass: string) =>
+    new RegExp(
+      `<ul[^>]*class="[^"]*(?<=[\\s"])${ulClass}(?=[\\s"])[^"]*"[^>]*>([\\s\\S]*?)<\\/ul>`,
+      "i",
+    );
+  const html = `<html>
+<ul class="peopleSmall"><li><a href="/v2/user?user=101">Ali Valiyev</a></li></ul>
+<ul class="peopleS"><li><a href="/v2/user?user=900">O'qituvchi A</a></li></ul>
+</html>`;
+  const htmlMulti = `<html><ul class="list peopleS extra"><li><a href="/v2/user?user=901">O'qituvchi B</a></li></ul></html>`;
+  const students = html.match(ulRe("peopleSmall"))?.[1] ?? "";
+  const staff = html.match(ulRe("peopleS"))?.[1] ?? "";
+  check("ul: peopleSmall — faqat o'quvchilar", students.includes("user=101") && !students.includes("user=900"), students);
+  check("ul: peopleS — o'quvchilar ro'yxatini USHLAMAYDI", staff.includes("user=900") && !staff.includes("user=101"), staff);
+  const staffMulti = htmlMulti.match(ulRe("peopleS"))?.[1] ?? "";
+  check("ul: peopleS — bir nechta class token bilan ham topiladi", staffMulti.includes("user=901"), staffMulti);
+  check("ul: peopleS — peopleSmall ro'yxatini tanlamaydi (aniq)", html.match(ulRe("peopleS"))?.[1] === staff && !staff.includes("user=101"), staff);
+  check(
+    "manba: token chegarasi bilan regex ishlatiladi",
+    src.includes('(?<=[') && src.includes('(?<=[\\\\s"])${ulClass}(?=[\\\\s"])'),
+  );
 }
 
 console.log(`\nNatija: ${passed} o'tdi, ${failed} yiqildi`);

@@ -36,6 +36,28 @@ Bot eMaktabga kirgandan so'ng rolni (o'quvchi / ota-ona / o'qituvchi) avtomatik 
 
 > Faollashtirish jarayoni bir necha daqiqa ketishi mumkin — bot davomida "⏳ Iltimos kuting..." deb turadi va oxirida kim muvaffaqiyatli bo'lgani/bo'lmaganini halol ko'rsatadi. Login/parollar bazada **AES-256 shifrlangan** holda saqlanadi va keyingi safar qayta ishlatiladi.
 
+### 🆕 PWA: ✅ Faollashtirish bo'limi
+
+Telegram botdagi "Sinf kabineti → Faollashtirish" endi **ilovada ham** bor
+(o'qituvchi menyusi → **✅ Faollashtirish**):
+
+1. **🎒 O'quvchilarni faollashtirish** / **👪 Ota-onalarni faollashtirish** — ikkita bo'lim,
+   ikkalasi ham bir xil ishlaydi (faqat a'zo turi farq qiladi).
+2. **➕ Yangi login/parol qo'shish** — login/parol kiritiladi va **haqiqiy eMaktab**
+   (`login.emaktab.uz`) bilan tekshiriladi:
+   - to'g'ri bo'lsa → **"✅ Muvaffaqiyatli qo'shildi"**, AES-256-GCM bilan shifrlab saqlanadi;
+   - xato bo'lsa → **"Login yoki parol xato"**.
+3. **✅ Barchasini faollashtirish** — saqlangan login/parollar bilan eMaktabga
+   **navbatma-navbat** kirib chiqadi va hisobot beradi:
+   `24 ta o'quvchidan 21 tasi kirdi · 3 tasida login yoki parol xato`.
+   - xato chiqqan a'zo ustiga bosilsa: **login ko'rinadi, parol `••••••`** ko'rinishida yashirin;
+   - **✏️ tahrirlash** — yangi login/parol kiritib **Saqlash** → "✅ saqlandi";
+     keyingi safar aynan **oxirgi saqlangan** login/parol bilan kiriladi.
+
+> Parollar hech qachon ekranga/API javobiga chiqmaydi (`member_accounts.emaktab_password_enc`,
+> AES-256-GCM). Vercel'ning 60 soniyalik limiti uchun tekshirish **bo'laklab** bajariladi
+> (`/api/pwa/activate/run` → `remaining`), jarayon davomida progress ko'rinadi.
+
 ---
 
 ## 🔄 `/start` oqimi
@@ -51,6 +73,7 @@ Bot eMaktabga kirgandan so'ng rolni (o'quvchi / ota-ona / o'qituvchi) avtomatik 
 ```
 src/
 ├── app/
+│   ├── api/pwa/activate/         # ✅ Faollashtirish (roster · member · run)
 │   ├── api/telegram/webhook/     # Telegram webhook endpointi
 │   ├── api/telegram/set-webhook/ # Webhook'ni bir martalik sozlash
 │   └── api/health/               # Sog'liqni tekshirish (DB ulanishi)
