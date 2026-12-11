@@ -13,6 +13,9 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest) {
   const session = readSession(req);
   if (!session) return NextResponse.json({ ok: false, error: "Avval kiring" }, { status: 401 });
+  if (session.scope === "bind") {
+    return NextResponse.json({ ok: false, error: "Avval eMaktab hisobini bog'lang", bind: true }, { status: 409 });
+  }
   const sp = req.nextUrl.searchParams;
   const classId = sp.get("classId") ?? "";
   const subject = sp.get("subject") ?? "";
@@ -49,6 +52,9 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const session = readSession(req);
   if (!session) return NextResponse.json({ ok: false, error: "Avval kiring" }, { status: 401 });
+  if (session.scope === "bind") {
+    return NextResponse.json({ ok: false, error: "Avval eMaktab hisobini bog'lang", bind: true }, { status: 409 });
+  }
   let body: { workId?: string; lessonId?: string };
   try {
     body = await req.json();

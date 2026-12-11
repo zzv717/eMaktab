@@ -25,8 +25,18 @@ import {
 import LabPanel from "./lab/LabPanel";
 import ActivationPanel from "./ActivationPanel";
 
-type Profile = { login: string; name: string; role: string; school: string; group: string };
-type Screen = "boot" | "login" | "setup" | "home";
+type Profile = {
+  login: string;
+  name: string;
+  role: string;
+  school: string;
+  group: string;
+  accountId?: number;
+  accountLogin?: string;
+  activationOnly?: boolean;
+  scope?: "full" | "bind";
+};
+type Screen = "boot" | "login" | "setup" | "home" | "bind" | "confirm";
 type View =
   | "home"
   | "grades"
@@ -63,6 +73,16 @@ export default function AppClient() {
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
 
+  // 🔗 Ega hisobiga eMaktab login/parolini bog'lash (bir marta)
+  const [bindLogin, setBindLogin] = useState("");
+  const [bindPassword, setBindPassword] = useState("");
+  const [bindProblem, setBindProblem] = useState("");
+
+  // 🔐 Tasdiqlash (2FA) oynasi — rasmiy @emaktab_auth_bot
+  const [pending2fa, setPending2fa] = useState<{ botUrl: string; message: string } | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [confirmMsg, setConfirmMsg] = useState("");
+
   // Face ID bilan kirish (kichik oyna)
   const [faceOpen, setFaceOpen] = useState(false);
   const [faceLogin, setFaceLogin] = useState("");
@@ -86,7 +106,13 @@ export default function AppClient() {
     if (me.authed && me.profile) {
       setProfile(me.profile);
       setHasPasskey(Boolean(me.hasPasskey));
+      if (me.profile.scope === "bind") {
+        setBindProblem("");
+        setScreen("bind");
+        return;
+      }
       setScreen("home");
+      if (me.profile.activationOnly) setView("activate");
     } else {
       setScreen("login");
     }
@@ -110,29 +136,169 @@ export default function AppClient() {
     })();
   }, [refresh]);
 
+  // ---------------------------------------------------------------- Kirish
+  // 1) Avval EGA yaratgan hisob sifatida tekshiramiz (login+parol serverda yaratilgan).
+  // 2) Topilmasa — oddiy eMaktab login/parol bilan (eski yo'l saqlanadi).
+  // 3) Ega hisobi eMaktab hisobiga bog'lanmagan bo'lsa — "bind" (bir marta kiritish).
+  // 4) eMaktab tasdiqlash (2FA) so'rasa — "confirm" oynasi (rasmiy bot + avtomatik kutish).
   const doPasswordLogin = async () => {
     setBusy(true);
     setError("");
     try {
-      const r = await api<{ ok: boolean; error?: string; profile?: Profile; hasPasskey?: boolean }>("/api/pwa/login", {
-        login: login.trim(),
-        password,
-      });
-      if (!r.ok || !r.profile) {
-        setError(r.error ?? "Login yoki parol noto'g'ri");
+      const r = await api<{
+        ok: boolean;
+        error?: string;
+        profile?: Profile;
+        hasPasskey?: boolean;
+        needsBind?: boolean;
+        needs2fa?: boolean;
+        needsCaptcha?: boolean;
+        botUrl?: string;
+        message?: string;
+        emaktabProblem?: string;
+        account?: { id: number; login: string };
+      }>("/api/pwa/account/login", { login: login.trim(), password });
+
+      if (!r.ok && r.error && r.error !== "Login yoki parol xato") {
+        // Server xatosi — to'g'ridan-to'g'ri ko'rsatamiz.
+        setError(r.error);
         return;
       }
-      localStorage.setItem("pwa_last_login", r.profile.login);
+
+      if (r.ok && r.profile) {
+        localStorage.setItem("pwa_last_login", login.trim());
+        setPassword("");
+        setProfile(r.profile);
+        setScreen("home");
+        setView(r.profile.activationOnly ? "activate" : "home");
+        return;
+      }
+
+      if (r.ok && r.needs2fa) {
+        setPending2fa({ botUrl: r.botUrl ?? "https://t.me/emaktab_auth_bot", message: r.message ?? "" });
+        setScreen("confirm");
+        return;
+      }
+
+      if (r.ok && r.needsCaptcha) {
+        setError(
+          r.message ??
+            "eMaktab rasmli kod (captcha) so'radi — 1–2 daqiqadan keyin qayta urinib ko'ring",
+        );
+        return;
+      }
+
+      if (r.ok && r.needsBind) {
+        setBindProblem(r.emaktabProblem ?? "");
+        setBindLogin(r.emaktabProblem ? "" : login.trim());
+        setBindPassword("");
+        setScreen("bind");
+        return;
+      }
+
+      // Ega hisobi emas — oddiy eMaktab login/parol (eski oqim).
+      const legacy = await api<{
+        ok: boolean;
+        error?: string;
+        profile?: Profile;
+        hasPasskey?: boolean;
+        needs2fa?: boolean;
+        botUrl?: string;
+        message?: string;
+      }>("/api/pwa/login", { login: login.trim(), password });
+      if (!legacy.ok || !legacy.profile) {
+        if (legacy.needs2fa) {
+          setPending2fa({ botUrl: legacy.botUrl ?? "https://t.me/emaktab_auth_bot", message: legacy.message ?? "" });
+          setScreen("confirm");
+          return;
+        }
+        setError(legacy.error ?? "Login yoki parol noto'g'ri");
+        return;
+      }
+      localStorage.setItem("pwa_last_login", legacy.profile.login);
       setPassword("");
-      setProfile(r.profile);
-      setHasPasskey(Boolean(r.hasPasskey));
-      setScreen(r.hasPasskey ? "home" : "setup");
+      setProfile(legacy.profile);
+      setHasPasskey(Boolean(legacy.hasPasskey));
+      setScreen(legacy.hasPasskey ? "home" : "setup");
     } catch {
       setError("Tarmoq xatosi — qaytadan urinib ko'ring");
     } finally {
       setBusy(false);
     }
   };
+
+  /** Ega hisobiga eMaktab login/parolini bog'lash (bir marta). */
+  const doBind = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await api<{
+        ok: boolean;
+        error?: string;
+        profile?: Profile;
+        needs2fa?: boolean;
+        botUrl?: string;
+      }>("/api/pwa/account/bind", { login: bindLogin.trim(), password: bindPassword });
+      if (r.ok && r.profile) {
+        setBindPassword("");
+        setProfile(r.profile);
+        setScreen("home");
+        setView(r.profile.activationOnly ? "activate" : "home");
+        return;
+      }
+      if (r.needs2fa) {
+        setPending2fa({ botUrl: r.botUrl ?? "https://t.me/emaktab_auth_bot", message: r.error ?? "" });
+        setScreen("confirm");
+        return;
+      }
+      setError(r.error ?? "Bog'lab bo'lmadi");
+    } catch {
+      setError("Tarmoq xatosi — qaytadan urinib ko'ring");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Tasdiqlash holatini tekshirish (rasmiy botda tasdiqlangach avtomatik kiradi). */
+  const checkConfirmation = useCallback(async () => {
+    setConfirmBusy(true);
+    try {
+      const r = await api<{
+        ok: boolean;
+        state?: "ok" | "pending" | "captcha" | "invalid" | "bind" | "error" | "unknown";
+        profile?: Profile;
+        message?: string;
+        botUrl?: string;
+      }>("/api/pwa/account/status");
+      if (r.ok && r.state === "ok" && r.profile) {
+        setProfile(r.profile);
+        setConfirmBusy(false);
+        setScreen("home");
+        setView(r.profile.activationOnly ? "activate" : "home");
+        return true;
+      }
+      if (r.state === "invalid" || r.state === "bind" || r.state === "error") {
+        setConfirmMsg(r.message ?? "eMaktab login/paroli eskirgan — qayta kiring.");
+        setConfirmBusy(false);
+        return false;
+      }
+      setConfirmMsg(r.message ?? "");
+      setConfirmBusy(false);
+      return false;
+    } catch {
+      setConfirmBusy(false);
+      return false;
+    }
+  }, []);
+
+  // Tasdiqlash oynasi ochiq bo'lganda — har 8 soniyada holatni tekshiramiz.
+  useEffect(() => {
+    if (screen !== "confirm") return;
+    const id = window.setInterval(() => {
+      void checkConfirmation();
+    }, 8000);
+    return () => window.clearInterval(id);
+  }, [screen, checkConfirmation]);
 
   const doRegisterPasskey = async () => {
     setBusy(true);
@@ -250,8 +416,12 @@ export default function AppClient() {
   };
 
   const isTeacher = profile?.role === "teacher";
+  // 🔑 Ega yaratgan hisob uchun faqat 2 ta tugma (o'quvchi / ota-ona faollashtirish).
+  const activationOnly = Boolean(profile?.activationOnly);
   // Botdagi menyu bilan bir xil — barcha bo'limlar
-  const menuItems: { id: View; label: string }[] = isTeacher
+  const menuItems: { id: View; label: string }[] = activationOnly
+    ? [{ id: "activate", label: "✅ Faollashtirish" }]
+    : isTeacher
     ? [
         { id: "schedule", label: "📚 Dars jadvali" },
         { id: "maqom", label: "✅ Maqom" },
@@ -360,6 +530,103 @@ export default function AppClient() {
               )}
             </>
           )}
+        </section>
+      )}
+
+      {/* -------- 🔗 EMAKTAB HISOBINI BOG'LASH (ega hisobi, bir marta) -------- */}
+      {screen === "bind" && (
+        <section className={card}>
+          <h2 className="text-lg font-semibold text-slate-900">eMaktab hisobini bog&apos;lash</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Bir marta eMaktab login va parolingizni kiriting. Keyingi safar ilovaga faqat ega bergan login/parol
+            bilan kirasiz — boshqa hech narsa yozmaysiz.
+          </p>
+          {bindProblem && (
+            <p className="mt-3 rounded-2xl bg-amber-50 p-3 text-xs text-amber-800">⚠️ {bindProblem}</p>
+          )}
+
+          <div className="mt-4 space-y-3">
+            <input
+              className={input}
+              placeholder="eMaktab login"
+              autoCapitalize="none"
+              autoCorrect="off"
+              value={bindLogin}
+              onChange={(e) => setBindLogin(e.target.value)}
+              disabled={busy}
+            />
+            <input
+              className={input}
+              type="password"
+              placeholder="eMaktab parol"
+              value={bindPassword}
+              onChange={(e) => setBindPassword(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && bindLogin && bindPassword && !busy) void doBind();
+              }}
+              disabled={busy}
+            />
+            <button
+              className={btnPrimary}
+              disabled={busy || !bindLogin || !bindPassword}
+              onClick={() => void doBind()}
+            >
+              {busy ? "⏳ Tekshirilmoqda…" : "🔗 Bog‘lash"}
+            </button>
+          </div>
+          <p className="mt-4 text-xs text-slate-400">
+            Parol shifrlab saqlanadi (AES-256-GCM) va hech qachon ko&apos;rsatilmaydi.
+          </p>
+        </section>
+      )}
+
+      {/* -------- 🔐 TASDIQLASH (2FA) — rasmiy bot -------- */}
+      {screen === "confirm" && pending2fa && (
+        <section className={card}>
+          <div className="flex items-center gap-3">
+            <span className="text-3xl">🔐</span>
+            <div>
+              <h2 className="text-lg font-semibold text-slate-900">Hisobni tasdiqlash kerak</h2>
+              <p className="text-xs text-slate-500">eMaktab tasdiqlashni so&apos;rayapti</p>
+            </div>
+          </div>
+
+          <p className="mt-3 rounded-2xl bg-slate-50 p-3 text-sm text-slate-700">
+            {pending2fa.message ||
+              "eMaktab hisobingizni tasdiqlashni so'ramoqda. Rasmiy botga kirib telefon raqamingizni tasdiqlang — tasdiqlangach ilova o'zi davom etadi."}
+          </p>
+
+          <div className="mt-4 space-y-3">
+            <a
+              className="block w-full rounded-2xl bg-teal-700 px-4 py-3 text-center text-base font-semibold text-white"
+              href={pending2fa.botUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              🤖 Rasmiy botga o&apos;tish (@emaktab_auth_bot)
+            </a>
+
+            <button className={btnGhost} disabled={confirmBusy} onClick={() => void checkConfirmation()}>
+              {confirmBusy ? "⏳ Tekshirilmoqda…" : "🔄 Tasdiqladim — qayta tekshirish"}
+            </button>
+
+            <p className="text-center text-xs text-slate-500">
+              Tasdiqlangach bu oyna o&apos;zi yopiladi (har 8 soniyada tekshiriladi).
+            </p>
+
+            {confirmMsg && <p className="rounded-2xl bg-amber-50 p-3 text-xs text-amber-800">{confirmMsg}</p>}
+
+            <button
+              className="w-full text-sm text-slate-500 underline"
+              onClick={() => {
+                setPending2fa(null);
+                setConfirmMsg("");
+                setScreen("login");
+              }}
+            >
+              ⬅️ Kirish oynasiga qaytish
+            </button>
+          </div>
         </section>
       )}
 

@@ -1446,5 +1446,157 @@ check("looksLikeName: ko'rish rad", !looksLikeName("Ko'rish"), true);
   );
 }
 
+// ---------------------------------------------------------------------------
+// 12) 🔑 EGA YARATGAN HISOBLAR + 2FA (tasdiqlash) oqimi
+// ---------------------------------------------------------------------------
+console.log("\n12) Ega hisoblari: login/parol generatsiyasi va 2FA oqimi");
+{
+  const uu = require("../src/lib/user-accounts-utils") as typeof import("../src/lib/user-accounts-utils");
+
+  // 12.1 Transliteratsiya (lotin + kirill + o'zbek belgilari)
+  check("translit: lotin ism", uu.translitName("Aliyev Aziz") === "aliyev aziz", uu.translitName("Aliyev Aziz"));
+  check("translit: kirill ism", uu.translitName("Алиев Азиз") === "aliev aziz", uu.translitName("Алиев Азиз"));
+  check("translit: apostroflar olib tashlanadi", uu.translitName("Oʻgʻli ʼAliyev") === "ogli aliyev", uu.translitName("Oʻgʻli ʼAliyev"));
+  check("loginBase: birinchi so'z (familiya)", uu.loginBaseFromName("Aliyev Aziz") === "aliyev");
+  check("loginBase: bo'sh ism → user", uu.loginBaseFromName("") === "user");
+
+  // 12.2 Login formati: familiya.4belgi
+  const lg = uu.suggestAccountLogin("Aliyev Aziz", "k7m2");
+  check("login: 'aliyev.k7m2'", lg === "aliyev.k7m2", lg);
+  check("login: generated formati taniladi", uu.looksLikeGeneratedLogin(lg) === true);
+  check("login: eMaktab logini generated emas", uu.looksLikeGeneratedLogin("ali1") === false);
+  check("login: 64 belgidan oshmaydi", uu.suggestAccountLogin("A".repeat(80), "zzzz").length <= 64);
+
+  // 12.3 Parol formati: xxxx-xxxx
+  const pw = uu.formatAccountPassword("m7kq9dxt");
+  check("parol: 'm7kq-9dxt'", pw === "m7kq-9dxt", pw);
+  check("parol: kuchli (harf+raqam, 8+)", uu.isStrongEnoughPassword(pw) === true);
+  check("parol: faqat harflar — zaif", uu.isStrongEnoughPassword("abcdefgh") === false);
+  check("parol: qisqa — zaif", uu.isStrongEnoughPassword("a1") === false);
+  check("parol: alifboda chalkash belgilar yo'q", !/[01lo]/.test(uu.ACCOUNT_ALPHABET));
+
+  // 12.4 Rol normallashtirish
+  check("rol: 'teacher'", uu.normalizeRole("teacher") === "teacher");
+  check("rol: noma'lum → teacher", uu.normalizeRole("hacker") === "teacher");
+  check("rol: null → teacher", uu.normalizeRole(null) === "teacher");
+
+  // 12.5 Login normalizatsiyasi
+  check("login: trim + kichik harf", uu.normalizeAccountLogin("  AliYev.K7M2 ") === "aliyev.k7m2");
+
+  // 12.6 Tarqatish matni
+  const share = uu.accountShareText({ fullName: "Aliyev Aziz", login: "aliyev.k7m2", password: "m7kq-9dxt" });
+  check("share matni: login bor", share.includes("aliyev.k7m2"));
+  check("share matni: parol bor", share.includes("m7kq-9dxt"));
+  check("share matni: ilova havolasi", share.includes("/app"));
+
+  // 12.7 2FA aniqlash — manba kodida
+  const emSrc = readFileSync("src/lib/emaktab.ts", "utf8");
+  check(
+    "emaktab: __2FA__ holati 'code: \"2fa\"' bilan belgilanadi",
+    emSrc.includes('code: "2fa"') && emSrc.includes("/__2FA__/.test(result.body)"),
+  );
+  check(
+    "emaktab: rasmiy tasdiqlash boti havolasi",
+    emSrc.includes('EMAKTB_CONFIRM_BOT_URL = "https://t.me/emaktab_auth_bot"') &&
+      emSrc.includes('EMAKTB_CONFIRM_BOT_NAME = "@emaktab_auth_bot"'),
+  );
+  check(
+    "emaktab: 2FA xabari foydalanuvchiga botni aytadi",
+    emSrc.includes("Rasmiy bot ${EMAKTB_CONFIRM_BOT_NAME} orqali"),
+  );
+  check(
+    "emaktab: 2FA statusi error bilan birga code qaytaradi",
+    emSrc.includes('{ status: "error", code: "2fa", botUrl: attempt.botUrl ?? EMAKTB_CONFIRM_BOT_URL, message: attempt.message }'),
+  );
+
+  // 12.8 Sessiya va scope — manba kodida
+  const pwaSrc = readFileSync("src/lib/pwa.ts", "utf8");
+  check("sessiya: accountId saqlanadi", pwaSrc.includes("data.accountId ? { accountId: data.accountId }"));
+  check("sessiya: scope 'bind' | 'full'", pwaSrc.includes('scope: data.scope === "bind" ? "bind" : "full"'));
+  check("sessiya: activationOnly bayrog'i", pwaSrc.includes("data.activationOnly ? { activationOnly: true }"));
+  check("sessiya: sessionCanUseData yordamchisi", pwaSrc.includes("export function sessionCanUseData"));
+
+  // 12.9 Ega paneli sessiyasi
+  const ownerSrc = readFileSync("src/lib/owner-session.ts", "utf8");
+  check("ega: owner_sid cookie", ownerSrc.includes('OWNER_COOKIE = "owner_sid"'));
+  check("ega: 12 soatlik muddat", ownerSrc.includes("12 * 60 * 60 * 1000"));
+  check("ega: login+parol+2FA hashlari tekshiriladi", ownerSrc.includes('hashSecret("login"') && ownerSrc.includes('hashSecret("pass"') && ownerSrc.includes('hashSecret("2fa"'));
+  check("ega: httpOnly cookie", ownerSrc.includes("httpOnly: true as const"));
+
+  // 12.10 Route fayllari mavjud
+  const routeFiles = [
+    "src/app/api/pwa/account/login/route.ts",
+    "src/app/api/pwa/account/bind/route.ts",
+    "src/app/api/pwa/account/status/route.ts",
+    "src/app/api/owner/login/route.ts",
+    "src/app/api/owner/accounts/route.ts",
+    "src/app/owner/page.tsx",
+    "src/app/owner/OwnerClient.tsx",
+  ];
+  for (const f of routeFiles) {
+    let exists = true;
+    try {
+      readFileSync(f, "utf8");
+    } catch {
+      exists = false;
+    }
+    check(`fayl mavjud: ${f}`, exists);
+  }
+
+  // 12.11 UI: 2 ta tugma + rasmiy bot havolasi
+  const appSrc = readFileSync("src/app/app/app-client.tsx", "utf8");
+  check(
+    "UI: faollashtirish-only menyu (faqat 2 tugma)",
+    appSrc.includes("activationOnly\n    ? [{ id: \"activate\"") ||
+      appSrc.includes('activationOnly ? [{ id: "activate", label: "✅ Faollashtirish" }]'),
+  );
+  check("UI: tasdiqlash ekrani (confirm)", appSrc.includes('screen === "confirm"'));
+  check("UI: rasmiy botga havola tugmasi", appSrc.includes("Rasmiy botga o&apos;tish") && appSrc.includes("pending2fa.botUrl"));
+  check("UI: holat 8 soniyada tekshiriladi", appSrc.includes("}, 8000);"));
+  check("UI: bind ekrani", appSrc.includes('screen === "bind"') && appSrc.includes("/api/pwa/account/bind"));
+  check("UI: ega hisobi orqali kirish route'i", appSrc.includes("/api/pwa/account/login"));
+
+  // 12.12 Migratsiya: user_accounts jadvali
+  const migSrc = readFileSync("src/app/api/admin/migrate-schema/route.ts", "utf8");
+  check("migratsiya: user_accounts yaratiladi", migSrc.includes("CREATE TABLE IF NOT EXISTS user_accounts"));
+  check("migratsiya: login UNIQUE", migSrc.includes("login varchar(64) NOT NULL UNIQUE"));
+
+  // 12.13 Schema
+  const schemaSrc = readFileSync("src/db/schema.ts", "utf8");
+  check('schema: user_accounts jadvali', schemaSrc.includes('pgTable("user_accounts"'));
+  check("schema: activationOnly ustuni", schemaSrc.includes('activationOnly: varchar("activation_only"'));
+
+  // 12.13b Faollashtirish: 2FA sababi va bot havolasi
+  const auSrc = readFileSync("src/lib/activation-utils.ts", "utf8");
+  check('activation-utils: "2fa" sababi', auSrc.includes('"error" | "2fa"'));
+  check("activation-utils: 2FA soni hisoblanadi", auSrc.includes("r.reason === \"2fa\""));
+  check("activation-utils: 2FA izohi (botga o'tish)", auSrc.includes("Botga o'tish"));
+  const paSrc = readFileSync("src/lib/pwa-activation.ts", "utf8");
+  check("pwa-activation: reasonOf 2FA kodini biladi", paSrc.includes('code === "2fa") return "2fa"'));
+  check("pwa-activation: botUrl natijaga qo'shiladi", paSrc.includes("botUrl ? { botUrl } : {}"));
+  const panelSrc = readFileSync("src/app/app/ActivationPanel.tsx", "utf8");
+  check(
+    "panel: 2FA uchun 'Botga o'tish' tugmasi",
+    panelSrc.includes('o.reason === "2fa"') && panelSrc.includes("emaktab_auth_bot"),
+  );
+
+  // 12.14 Ma'lumot route'lari bind sessiyasini to'sadi
+  const dataRoutes = [
+    "grades",
+    "schedule",
+    "news",
+    "class",
+    "conduct",
+    "ctp",
+    "maqom",
+    "nazoratchi",
+    "tests",
+  ];
+  for (const r of dataRoutes) {
+    const src = readFileSync(`src/app/api/pwa/data/${r}/route.ts`, "utf8");
+    check(`data/${r}: bind sessiyasi 409 bilan to'siladi`, src.includes('session.scope === "bind"') && src.includes("409"));
+  }
+}
+
 console.log(`\nNatija: ${passed} o'tdi, ${failed} yiqildi`);
 process.exit(failed > 0 ? 1 : 0);

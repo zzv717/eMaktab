@@ -255,6 +255,38 @@ export const pwaAccounts = pgTable("pwa_accounts", {
 
 export type PwaAccount = typeof pwaAccounts.$inferSelect;
 
+// ---------------------------------------------------------------------------
+// 🔑 EGA YARATGAN KIRISH HISOBLARI (/"ega generatsiyasi")
+//
+// Ega (owner) panelda odam uchun login+parol yaratadi. Odam shu juftlik bilan
+// /app ga kiradi. Parol AES-256-GCM bilan shifrlanadi; qidiruv uchun kichik
+// harfli login saqlanadi. Hisob o'chirilganda/parol yangilanganda — revoked_at
+// yoziladi, shunda eski sessiya ham darhol yaroqsiz bo'ladi.
+// ---------------------------------------------------------------------------
+export const userAccounts = pgTable("user_accounts", {
+  id: serial("id").primaryKey(),
+  // Kirish logini (noyob, kichik harflar bilan saqlanadi)
+  login: varchar("login", { length: 64 }).notNull().unique(),
+  // Kirish paroli — AES-256-GCM (ENCRYPTION_KEY)
+  passwordEnc: text("password_enc").notNull(),
+  // Egasi ko'rsatgan ma'lumotlar
+  fullName: varchar("full_name", { length: 255 }),
+  role: varchar("role", { length: 16 }).notNull().default("teacher"), // teacher | student | parent
+  // Faqat faollashtirish ekrani (2 tugma) — True bo'lsa boshqa panellar yopiladi
+  activationOnly: varchar("activation_only", { length: 8 }).notNull().default("yes"),
+  // Egasi bog'lab qo'ygan eMaktab hisobi (ixtiyoriy — odam o'zi ham kirita oladi)
+  emaktabLogin: varchar("emaktab_login", { length: 128 }),
+  emaktabPasswordEnc: text("emaktab_password_enc"),
+  // Oxirgi faollik
+  lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+  // Bekor qilingan (o'chirilgan) — sessiya ham darhol yaroqsiz bo'ladi
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type UserAccount = typeof userAccounts.$inferSelect;
+
 export type NazoratchiEvent = typeof nazoratchiEvents.$inferSelect;
 export type ChildContext = {
   personId: string;

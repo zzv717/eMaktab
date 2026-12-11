@@ -9,6 +9,9 @@ export const maxDuration = 60;
 export async function GET(req: NextRequest) {
   const session = readSession(req);
   if (!session) return NextResponse.json({ ok: false, error: "Avval kiring" }, { status: 401 });
+  if (session.scope === "bind") {
+    return NextResponse.json({ ok: false, error: "Avval eMaktab hisobini bog'lang", bind: true }, { status: 409 });
+  }
 
   const r = await withEmaktabSession(session.login, async (s) => {
     if (s.role !== "teacher") {

@@ -29,7 +29,7 @@ export const KIND_ACCOUNT: Record<MemberKind, string> = {
 /** Parol hech qachon oshkor bo'lmaydi — uzunligi ham bilinmaydigan doimiy niqob. */
 export const PASSWORD_MASK = "••••••";
 
-export type ActivationReason = "ok" | "invalid" | "captcha" | "no_login" | "error";
+export type ActivationReason = "ok" | "invalid" | "captcha" | "no_login" | "error" | "2fa";
 
 /** Bitta a'zoni faollashtirish natijasi (client'ga shu ko'rinishda qaytadi). */
 export type ActivationOutcome = {
@@ -41,6 +41,8 @@ export type ActivationOutcome = {
   ok: boolean;
   reason: ActivationReason;
   message?: string;
+  /** 2FA bo'lsa — rasmiy tasdiqlash boti havolasi. */
+  botUrl?: string;
 };
 
 /** Ro'yxatdagi a'zo (client'ga shu ko'rinishda qaytadi). */
@@ -78,6 +80,8 @@ export type ActivationSummary = {
   captcha: number;
   noLogin: number;
   errors: number;
+  /** Tasdiqlash (2FA) kutilayotganlar soni. */
+  twofa: number;
   /** Hammasi kirdi (va hammasi tekshirildi). */
   complete: boolean;
   headline: string;
@@ -155,6 +159,7 @@ export function activationSummary(
   const captcha = results.filter((r) => !r.ok && r.reason === "captcha").length;
   const noLogin = results.filter((r) => !r.ok && r.reason === "no_login").length;
   const errors = results.filter((r) => !r.ok && r.reason === "error").length;
+  const twofa = results.filter((r) => !r.ok && r.reason === "2fa").length;
   const done = results.length;
   const complete = total > 0 && done >= total && ok === total;
   const prefix = complete ? "🎉 " : "";
@@ -162,7 +167,7 @@ export function activationSummary(
     done === 0
       ? "Tekshirish boshlanmadi"
       : `${prefix}${total} ta ${KIND_FROM[kind]} ${ok} tasi kirdi`;
-  return { total, done, ok, invalid, captcha, noLogin, errors, complete, headline };
+  return { total, done, ok, invalid, captcha, noLogin, errors, twofa, complete, headline };
 }
 
 /** Sanoqlar bo'yicha qisqa izohlar (panelda ko'rsatiladi). */
@@ -171,6 +176,11 @@ export function summaryNotes(summary: ActivationSummary): string[] {
   if (summary.invalid > 0) notes.push(`${summary.invalid} tasida login yoki parol xato`);
   if (summary.captcha > 0)
     notes.push(`${summary.captcha} tasida eMaktab captcha so'radi — 1–2 daqiqadan keyin qayta urinib ko'ring`);
+  if (summary.twofa > 0) {
+    notes.push(
+      `${summary.twofa} tasida eMaktab tasdiqlashni so'rayapti — «🤖 Botga o'tish» orqali telefon raqamini tasdiqlang`,
+    );
+  }
   if (summary.noLogin > 0) notes.push(`${summary.noLogin} tasida login/parol saqlanmagan`);
   if (summary.errors > 0) notes.push(`${summary.errors} tasida boshqa xatolik`);
   if (summary.done < summary.total) notes.push(`${summary.total - summary.done} tasi tekshirilmadi`);
@@ -188,6 +198,8 @@ export function reasonLabel(reason: ActivationReason): string {
       return "login/parol yo'q";
     case "error":
       return "xatolik";
+    case "2fa":
+      return "tasdiqlash kerak (2FA)";
     default:
       return "";
   }

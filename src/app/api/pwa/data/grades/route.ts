@@ -8,6 +8,9 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest) {
   const session = readSession(req);
   if (!session) return NextResponse.json({ ok: false, error: "Avval kiring" }, { status: 401 });
+  if (session.scope === "bind") {
+    return NextResponse.json({ ok: false, error: "Avval eMaktab hisobini bog'lang", bind: true }, { status: 409 });
+  }
   const personId = req.nextUrl.searchParams.get("personId");
   const r = await withEmaktabSession(session.login, async (s0) => {
     const s = withPerson(s0, personId);

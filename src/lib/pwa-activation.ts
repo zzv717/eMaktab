@@ -242,9 +242,10 @@ export async function buildRoster(
 // ---------------------------------------------------------------------------
 
 /** eMaktab login natijasini sabab kodiga aylantirish. */
-function reasonOf(status: string): ActivationReason {
+function reasonOf(status: string, code?: string): ActivationReason {
   if (status === "invalid_credentials") return "invalid";
   if (status === "captcha_required") return "captcha";
+  if (status === "error" && code === "2fa") return "2fa";
   return "error";
 }
 
@@ -414,19 +415,21 @@ export async function runActivationBatch(input: {
 
     let reason: ActivationReason = "ok";
     let message = "";
+    let botUrl: string | undefined;
     try {
       const password = decryptSecret(acc.emaktabPasswordEnc);
       const res = await loginEmaktab(acc.emaktabLogin, password);
       if (res.status !== "ok") {
-        reason = reasonOf(res.status);
+        reason = reasonOf(res.status, "code" in res ? res.code : undefined);
         message = res.message || "Kirib bo'lmadi";
+        if (res.status === "error" && res.code === "2fa") botUrl = res.botUrl;
       }
     } catch (error) {
       reason = "error";
       message = error instanceof Error ? error.message.slice(0, 120) : "Xatolik";
     }
 
-    outcomes.push({ ...base, ok: reason === "ok", reason, message: message || undefined });
+    outcomes.push({ ...base, ok: reason === "ok", reason, message: message || undefined, ...(botUrl ? { botUrl } : {}) });
 
     // Natijani yozib qo'yamiz (keyingi ochilishda status ko'rinadi).
     try {

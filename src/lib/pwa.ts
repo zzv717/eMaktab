@@ -44,11 +44,24 @@ const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 kun
 const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 daqiqa
 
 export type PwaProfile = {
+  /** eMaktab logini (ma'lumot panellari shu kalit bilan ishlaydi). */
   login: string;
   name: string;
   role: string;
   school: string;
   group: string;
+  /** 🔑 Ega yaratgan hisob (user_accounts.id) — bo'lsa kirish shu hisob orqali. */
+  accountId?: number;
+  /** Ega bergan login (ko'rsatish uchun). */
+  accountLogin?: string;
+  /** Faqat faollashtirish ekrani (2 tugma) ko'rsatiladi. */
+  activationOnly?: boolean;
+  /**
+   * "full" — hamma panellar;
+   * "bind" — sessiya faqat eMaktab login/parolini bog'lashga ruxsat beradi
+   *          (ega hisob bilan kirgan, lekin eMaktab hisobi hali ulanmagan).
+   */
+  scope?: "full" | "bind";
 };
 
 /** So'rov asosida RP ID va origin (preview/live domen uchun moslashuvchan). */
@@ -84,10 +97,25 @@ export function readSession(req: NextRequest | Request): PwaProfile | null {
     if (!raw) return null;
     const data = JSON.parse(decryptSecret(decodeURIComponent(raw))) as PwaProfile & { exp: number };
     if (!data.exp || data.exp < Date.now()) return null;
-    return { login: data.login, name: data.name, role: data.role, school: data.school, group: data.group };
+    return {
+      login: data.login,
+      name: data.name,
+      role: data.role,
+      school: data.school,
+      group: data.group,
+      ...(data.accountId ? { accountId: data.accountId } : {}),
+      ...(data.accountLogin ? { accountLogin: data.accountLogin } : {}),
+      ...(data.activationOnly ? { activationOnly: true } : {}),
+      scope: data.scope === "bind" ? "bind" : "full",
+    };
   } catch {
     return null;
   }
+}
+
+/** Sessiya ma'lumot panellari uchun tayyormi (eMaktab hisobi ulanganmi)? */
+export function sessionCanUseData(session: PwaProfile): boolean {
+  return session.scope !== "bind";
 }
 
 export function clearAuthCookies(res: NextResponse): void {

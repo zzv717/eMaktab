@@ -32,6 +32,9 @@ async function ownLink(login: string, linkId: number): Promise<boolean> {
 export async function GET(req: NextRequest) {
   const session = readSession(req);
   if (!session) return NextResponse.json({ ok: false, error: "Avval kiring" }, { status: 401 });
+  if (session.scope === "bind") {
+    return NextResponse.json({ ok: false, error: "Avval eMaktab hisobini bog'lang", bind: true }, { status: 409 });
+  }
   const linkId = Number(req.nextUrl.searchParams.get("linkId") ?? "0");
   if (!linkId || !(await ownLink(session.login, linkId))) {
     return NextResponse.json({ ok: false, error: "Ruxsat yo'q" }, { status: 403 });
@@ -73,6 +76,9 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const session = readSession(req);
   if (!session) return NextResponse.json({ ok: false, error: "Avval kiring" }, { status: 401 });
+  if (session.scope === "bind") {
+    return NextResponse.json({ ok: false, error: "Avval eMaktab hisobini bog'lang", bind: true }, { status: 409 });
+  }
   let body: {
     linkId?: number;
     count?: number;

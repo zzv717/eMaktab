@@ -5,13 +5,14 @@
 // limit, orderBy, returning — faqat loyiha kodida ishlatilgan shakllarda.
 
 type Row = Record<string, unknown>;
-type TableName = "member_accounts" | "pwa_accounts" | "bot_users" | "pwa_credentials";
+type TableName = "member_accounts" | "pwa_accounts" | "bot_users" | "pwa_credentials" | "user_accounts";
 
 export const DB: Record<TableName, Row[]> = {
   member_accounts: [],
   pwa_accounts: [],
   bot_users: [],
   pwa_credentials: [],
+  user_accounts: [],
 };
 
 let nextId = 1;
@@ -36,7 +37,7 @@ type Tok =
   | { kind: "open" }
   | { kind: "close" }
   | { kind: "col"; name: string }
-  | { kind: "op"; op: "=" | "and" | "or" | "in" }
+  | { kind: "op"; op: "=" | "and" | "or" | "in" | "is-null" | "is-not-null" }
   | { kind: "val"; value: unknown }
   | { kind: "list"; values: unknown[] };
 
@@ -65,6 +66,9 @@ function tokenize(node: unknown, out: Tok[]): void {
         if (t === "and" || t === "or") out.push({ kind: "op", op: t });
         else if (t === "=") out.push({ kind: "op", op: "=" });
         else if (t === "in") out.push({ kind: "op", op: "in" });
+        // drizzle isNull(...) / isNotNull(...) — "<col> is null" / "<col> is not null"
+        else if (t === "is null") out.push({ kind: "op", op: "is-null" });
+        else if (t === "is not null") out.push({ kind: "op", op: "is-not-null" });
         else {
           // lower(...) kabi funksiya o'rami — maydon ustida ishlatilmaydi, o'tkazamiz.
         }
@@ -137,6 +141,14 @@ export function parseCond(condition: unknown): Cond {
       if (op?.kind === "list") {
         i++;
         return (row) => op.values.some((x) => String(x) === String(row[t.name]));
+      }
+      if (op?.kind === "op" && op.op === "is-null") {
+        i++;
+        return (row) => row[t.name] === null || row[t.name] === undefined;
+      }
+      if (op?.kind === "op" && op.op === "is-not-null") {
+        i++;
+        return (row) => row[t.name] !== null && row[t.name] !== undefined;
       }
       return () => true;
     }
@@ -260,6 +272,13 @@ function insertBuilder(table: unknown) {
       inserted = list.map((raw) => {
         const row = normalizeValues(table, raw);
         if (!row.id) row.id = nextId++;
+        // Postgres ustun standart qiymatlari (stub ularni o'zi qo'ymaydi).
+        if (tableName(table) === "user_accounts") {
+          if (!row.created_at) row.created_at = new Date();
+          if (!row.updated_at) row.updated_at = new Date();
+          if (!row.role) row.role = "teacher";
+          if (!row.activation_only) row.activation_only = "yes";
+        }
         rowsOf(table).push(row);
         return row;
       });

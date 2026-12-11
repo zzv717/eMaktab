@@ -21,6 +21,14 @@ const PASSWORDS = new Map<string, string>([
   ["ota2", "ota-pass"],
 ]);
 const BAD = new Set<string>();
+// 2FA talab qiladigan loginlar — HAQIQIY eMaktabdagi __2FA__ sahifasini taqlid qiladi.
+const NEEDS_2FA = new Set<string>();
+
+export function setNeeds2fa(login: string, on = true): void {
+  const key = login.trim().toLowerCase();
+  if (on) NEEDS_2FA.add(key);
+  else NEEDS_2FA.delete(key);
+}
 
 export function setPassword(old: string, next: string): void {
   for (const [login, pass] of PASSWORDS.entries()) {
@@ -58,6 +66,14 @@ export async function loginEmaktab(login: string, password: string) {
   };
   const rule = NAMES_BY_LOGIN[key];
   if (!rule) return { status: "invalid_credentials", message: "Login yoki parol noto'g'ri." } as const;
+  if (NEEDS_2FA.has(key)) {
+    return {
+      status: "error",
+      code: "2fa",
+      botUrl: "https://t.me/emaktab_auth_bot",
+      message: "eMaktab hisobingizni tasdiqlashni so'ramoqda.",
+    } as const;
+  }
   return { status: "ok", session: session(key, rule.role, rule.fullName) } as const;
 }
 
