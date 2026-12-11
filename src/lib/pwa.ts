@@ -37,6 +37,20 @@ import {
   type Lesson,
 } from "@/lib/emaktab";
 
+/**
+ * Cookie qiymatini bir marta yechish. Next.js cookie'ni o'zi kodlaydi, shuning uchun
+ * qo'shimcha encodeURIComponent ishlatilmaydi; eski (ikki marta kodlangan) cookie'lar
+ * uchun bir marta decode qilamiz — ikkalasi ham ishlaydi.
+ */
+function safeUnencode(raw: string): string {
+  try {
+    const once = decodeURIComponent(raw);
+    return once === raw ? raw : once;
+  } catch {
+    return raw;
+  }
+}
+
 export const PWA_SESSION_COOKIE = "pwa_sid";
 export const PWA_CHALLENGE_COOKIE = "pwa_chal";
 
@@ -88,14 +102,14 @@ function cookieOpts(maxAge: number) {
 
 export function issueSessionCookie(res: NextResponse, profile: PwaProfile): void {
   const payload = encryptSecret(JSON.stringify({ ...profile, exp: Date.now() + SESSION_TTL_MS }));
-  res.cookies.set(PWA_SESSION_COOKIE, encodeURIComponent(payload), cookieOpts(SESSION_TTL_MS / 1000));
+  res.cookies.set(PWA_SESSION_COOKIE, payload, cookieOpts(SESSION_TTL_MS / 1000));
 }
 
 export function readSession(req: NextRequest | Request): PwaProfile | null {
   try {
     const raw = (req as NextRequest).cookies?.get(PWA_SESSION_COOKIE)?.value;
     if (!raw) return null;
-    const data = JSON.parse(decryptSecret(decodeURIComponent(raw))) as PwaProfile & { exp: number };
+    const data = JSON.parse(decryptSecret(safeUnencode(raw))) as PwaProfile & { exp: number };
     if (!data.exp || data.exp < Date.now()) return null;
     return {
       login: data.login,
@@ -136,7 +150,7 @@ export function issueChallengeCookie(
   const payload = encryptSecret(
     JSON.stringify({ c: challenge, purpose, login, exp: Date.now() + CHALLENGE_TTL_MS }),
   );
-  res.cookies.set(PWA_CHALLENGE_COOKIE, encodeURIComponent(payload), cookieOpts(CHALLENGE_TTL_MS / 1000));
+  res.cookies.set(PWA_CHALLENGE_COOKIE, payload, cookieOpts(CHALLENGE_TTL_MS / 1000));
 }
 
 export function readChallenge(
@@ -147,7 +161,7 @@ export function readChallenge(
   try {
     const raw = (req as NextRequest).cookies?.get(PWA_CHALLENGE_COOKIE)?.value;
     if (!raw) return null;
-    const data = JSON.parse(decryptSecret(decodeURIComponent(raw))) as {
+    const data = JSON.parse(decryptSecret(safeUnencode(raw))) as {
       c: string;
       purpose: string;
       login: string;
@@ -464,6 +478,11 @@ async function saveSessionCookies(login: string, cookies: Record<string, string>
 // ---------------------------------------------------------------------------
 
 const sessCache = new Map<string, { session: EmaktabSession; exp: number }>();
+
+/** Sessiya keshini tozalash (testlar va hisob yangilanganda). */
+export function invalidatePwaSessionCache(): void {
+  sessCache.clear();
+}
 const SESS_CACHE_TTL = 20 * 60 * 1000;
 
 /** Botdagi openSession bilan bir xil: kesh → saqlangan cookie → to'liq login. */

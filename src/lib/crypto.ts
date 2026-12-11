@@ -11,6 +11,11 @@ function getKey(): Buffer {
   return scryptSync(secret, "emaktab-telegram-bot-salt", 32);
 }
 
+/** Shifrlash kaliti sozlanganmi (sahifalar yiqilmasligi uchun oldindan tekshirish). */
+export function encryptionKeyConfigured(): boolean {
+  return Boolean(process.env.ENCRYPTION_KEY);
+}
+
 export function encryptSecret(plainText: string): string {
   const key = getKey();
   const iv = randomBytes(12);

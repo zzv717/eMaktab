@@ -40,6 +40,13 @@ export function setBadLogin(login: string): void {
   BAD.add(login);
 }
 
+const NAMES_BY_LOGIN_STUB: Record<string, { role: string; fullName: string }> = {
+  ustoz: { role: "teacher", fullName: "Ustoz Ustozov" },
+  ali1: { role: "student", fullName: "Ali Valiyev" },
+  ota1: { role: "parent", fullName: "Valiyev Ota" },
+  ota2: { role: "parent", fullName: "Tursunov Ota" },
+};
+
 function session(login: string, role: string, fullName: string) {
   return {
     cookies: { UZDnevnikAuth_a: "stub-cookie", t0: "stub" },
@@ -57,14 +64,7 @@ export async function loginEmaktab(login: string, password: string) {
   if (BAD.has(key) || PASSWORDS.get(key) !== password) {
     return { status: "invalid_credentials", message: "Login yoki parol noto'g'ri." } as const;
   }
-  // Ism — login'dan (eMaktab qoidalari stub'da soddalashtirilgan).
-  const NAMES_BY_LOGIN: Record<string, { role: string; fullName: string }> = {
-    ustoz: { role: "teacher", fullName: "Ustoz Ustozov" },
-    ali1: { role: "student", fullName: "Ali Valiyev" },
-    ota1: { role: "parent", fullName: "Valiyev Ota" },
-    ota2: { role: "parent", fullName: "Tursunov Ota" },
-  };
-  const rule = NAMES_BY_LOGIN[key];
+  const rule = NAMES_BY_LOGIN_STUB[key];
   if (!rule) return { status: "invalid_credentials", message: "Login yoki parol noto'g'ri." } as const;
   if (NEEDS_2FA.has(key)) {
     return {
@@ -75,6 +75,20 @@ export async function loginEmaktab(login: string, password: string) {
     } as const;
   }
   return { status: "ok", session: session(key, rule.role, rule.fullName) } as const;
+}
+
+/**
+ * Saqlangan cookie'lardan sessiya (haqiqiy eMaktab kabi).
+ * Cookie eskirgan bo'lsa EmaktabAuthError tashlaydi — bu ham kerak, chunki
+ * "2FA o'tmagan hisob" da eski cookie ishlamasligi kerak.
+ */
+export async function sessionFromCookies(cookies: Record<string, string>, login: string) {
+  const key = login.trim().toLowerCase();
+  // BAD yoki 2FA kutilayotgan login — kesh sessiyasi ham yaroqsiz.
+  if (BAD.has(key) || NEEDS_2FA.has(key)) throw new EmaktabAuthError("auth");
+  const rule = NAMES_BY_LOGIN_STUB[key];
+  if (!rule || !cookies?.UZDnevnikAuth_a) throw new EmaktabAuthError("auth");
+  return session(key, rule.role, rule.fullName);
 }
 
 export async function fetchTeacherGroups() {

@@ -495,6 +495,170 @@ console.log("\n6) Bind + 2FA (tasdiqlash) oqimi");
   }
 }
 
+// --- 7) 🔐 EGA KIRISHI (ENV: SYS_LOGIN / SYS_PASS / SYS_2FA) ---
+console.log("\n7) Ega kirishi — ENV orqali maxfiy login/parol/2FA");
+{
+  const { checkOwnerSecrets } = await import("../../src/lib/owner-session");
+  const sa = await import("../../src/lib/system-admin");
+
+  // 7.1 ENV yo'q — kirish umuman ishlamaydi (fail-closed)
+  delete process.env.SYS_LOGIN;
+  delete process.env.SYS_PASS;
+  delete process.env.SYS_2FA;
+  ok(sa.sysSecretsConfigured().ok === false, "ENV yo'q: sozlanmagan deb topiladi");
+  ok(checkOwnerSecrets({ login: "", password: "", code: "" }).ok === false, "ENV yo'q: bo'sh qiymatlar bilan kirish YO'Q");
+  const noEnv = checkOwnerSecrets({ login: "admin", password: "admin", code: "1234" });
+  ok(noEnv.ok === false && String(noEnv.error).includes("sozlanmagan"), "ENV yo'q: aniq xabar", noEnv);
+
+  // 7.2 ENV o'rnatiladi
+  process.env.SYS_LOGIN = "ega-maxfiy-login";
+  process.env.SYS_PASS = "ega-maxfiy-parol";
+  process.env.SYS_2FA = "123456";
+  ok(sa.sysSecretsConfigured().ok === true, "ENV to'liq: sozlangan");
+
+  // 7.3 Uchala qiymat to'g'ri → kirish
+  ok(checkOwnerSecrets({ login: "ega-maxfiy-login", password: "ega-maxfiy-parol", code: "123456" }).ok === true, "to'g'ri 3 qiymat → kirish");
+
+  // 7.4 Bosqichma-bosqich xatolar
+  ok(checkOwnerSecrets({ login: "xato", password: "ega-maxfiy-parol", code: "123456" }).ok === false, "xato login → rad");
+  ok(checkOwnerSecrets({ login: "ega-maxfiy-login", password: "xato", code: "123456" }).ok === false, "xato parol → rad");
+  const badCode = checkOwnerSecrets({ login: "ega-maxfiy-login", password: "ega-maxfiy-parol", code: "000000" });
+  ok(badCode.ok === false && badCode.error === "Tasdiqlash kodi xato", "xato 2FA → rad", badCode);
+  ok(checkOwnerSecrets({ login: "ega-maxfiy-login", password: "ega-maxfiy-parol", code: "" }).ok === false, "2FA bo'sh → rad");
+
+  // 7.5 Nusxa ko'chirishdagi bo'shliqlar
+  ok(checkOwnerSecrets({ login: " ega-maxfiy-login ", password: " ega-maxfiy-parol ", code: " 123456 " }).ok === true, "bo'shliqlar e'tiborsiz qoldiriladi");
+
+  // 7.6 Domenlar chalkashmaydi: 2FA kodini parol sifatida kiritish
+  ok(checkOwnerSecrets({ login: "ega-maxfiy-login", password: "123456", code: "123456" }).ok === false, "2FA kodi parol o'rnida ishlamaydi");
+
+  // 7.7 Route darajasida: /api/owner/login
+  const loginRes = await ownerLoginRoute.POST(
+    makeReq("/api/owner/login", { login: "ega-maxfiy-login", password: "ega-maxfiy-parol", code: "123456" }) as never,
+  );
+  const loginJson = (await loginRes.json()) as Record<string, unknown>;
+  ok(loginRes.status === 200 && loginJson.ok === true, "POST /api/owner/login — 200", loginJson);
+  const badRes = await ownerLoginRoute.POST(
+    makeReq("/api/owner/login", { login: "ega-maxfiy-login", password: "ega-maxfiy-parol", code: "999999" }) as never,
+  );
+  ok(badRes.status === 401, "POST /api/owner/login — xato 2FA 401");
+
+  // 7.8 Cookie bilan hisob yaratish (to'liq oqim)
+  const ownerCookieMod = await import("../../src/lib/owner-session");
+  const fakeRes = {
+    cookies: { set: (name: string, value: string) => savedCookies.push(`${name}=${value}`) },
+    json: () => ({}),
+  } as never;
+  const savedCookies: string[] = [];
+  ownerCookieMod.issueOwnerCookie(fakeRes, "ega");
+  const cookie = savedCookies[0]?.split(";")[0] ?? "";
+  ok(cookie.startsWith("owner_sid="), "owner_sid cookie yoziladi");
+
+  const createReq = makeReq("/api/owner/accounts", { action: "create", fullName: "Aliyev Aziz", role: "teacher" });
+  Object.assign(createReq as unknown as { cookies: unknown }, {
+    cookies: { get: (n: string) => (n === "owner_sid" ? { value: decodeURIComponent(cookie.split("=").slice(1).join("=")) } : undefined) },
+  });
+  const createRes = await ownerAccountsRoute.POST(createReq as never);
+  const createJson = (await createRes.json()) as Record<string, unknown>;
+  ok(createRes.status === 200 && createJson.ok === true, "ega cookie bilan hisob yaratildi", createJson);
+  ok(typeof createJson.password === "string" && String(createJson.password).includes("-"), "parol javobda (bir marta) qaytadi");
+  const madeAccount = createJson.account as { login: string; id: number };
+  ok(/^[a-z]+\.[a-z0-9]{4}$/.test(madeAccount.login), "login formati to'g'ri", madeAccount.login);
+
+  // 7.9 Ega cookie'siz — 401
+  const noOwner = await ownerAccountsRoute.GET(new Request("http://localhost/api/owner/accounts") as never);
+  ok(noOwner.status === 401, "ega cookie'siz — 401");
+
+  // 7.10 Yangi hisob bilan odam kirishi (ega yaratgan juftlik)
+  const personLogin = await accountLoginRoute.POST(
+    makeReq("/api/pwa/account/login", { login: madeAccount.login, password: String(createJson.password) }) as never,
+  );
+  const personJson = (await personLogin.json()) as Record<string, unknown>;
+  ok(personLogin.status === 200 && personJson.needsBind === true, "ega yaratgan juftlik bilan odam kiradi → bind", personJson);
+
+  delete process.env.SYS_LOGIN;
+  delete process.env.SYS_PASS;
+  delete process.env.SYS_2FA;
+}
+
+// --- 8) 🐞 REGRESSIYA: 2FA oynasi o'zi yopilishi (sessiya berilishi kerak) ---
+console.log("\n8) 2FA oynasi — sessiya oqimi (regressiya)");
+{
+  // Izolyatsiya: oldingi guruhlardan qolgan eMaktab sessiyalarini tozalaymiz,
+  // aks holda "saqlangan cookie" 2FA'ni chetlab o'tadi (test ifloslanadi).
+  DB.pwa_accounts.length = 0;
+  const { invalidatePwaSessionCache } = await import("../../src/lib/pwa");
+  invalidatePwaSessionCache();
+
+  const created = await userAccountsMod.createAccount({ fullName: "Tasdiq Ustoz", role: "teacher" });
+  ok(created.ok === true, "hisob yaratildi (2FA testi)");
+  if (created.ok) {
+    // eMaktab hisobini bog'laymiz (ega paneli kabi)
+    // Diqqat: 2-guruhda `ali1` paroli "yangi-parol" ga almashtirilgan (setPassword).
+    await userAccountsMod.verifyEmaktabAndAttach(created.account.id, "ali1", "yangi-parol");
+
+    // 8.1 2FA yoqilgan holatda kirish
+    emaktab.setNeeds2fa("ali1");
+    const res = await accountLoginRoute.POST(
+      makeReq("/api/pwa/account/login", { login: created.account.login, password: created.password }) as never,
+    );
+    const json = (await res.json()) as Record<string, unknown>;
+    ok(json.needs2fa === true, "2FA: needs2fa qaytadi", json);
+
+    // 🔑 ENG MUHIM: shu javobda sessiya cookie bo'lishi SHART —
+    // aks holda status route 401 beradi va oyna o'zi yopilmaydi.
+    const setCookie = res.headers.get("set-cookie") ?? "";
+    ok(setCookie.includes("pwa_sid="), "2FA javobida pwa_sid cookie beriladi (oyna o'zi yopilishi uchun)");
+
+    // 8.2 Shu sessiya bilan status → pending (401 EMAS!)
+    const cookieValue = /pwa_sid=([^;]+)/.exec(setCookie)?.[1] ?? "";
+    const statusReq = new Request("http://localhost/api/pwa/account/status", {
+      headers: { cookie: `pwa_sid=${cookieValue}` },
+    });
+    Object.assign(statusReq, {
+      cookies: { get: (n: string) => (n === "pwa_sid" ? { value: decodeURIComponent(cookieValue) } : undefined) },
+      nextUrl: { pathname: "/api/pwa/account/status", searchParams: new URLSearchParams() },
+    });
+    const st = await accountStatusRoute.GET(statusReq as never);
+    const stJson = (await st.json()) as Record<string, unknown>;
+    ok(st.status === 200, "2FA kutish sessiyasi bilan status — 200 (401 emas)", { status: st.status, stJson });
+    ok(stJson.state === "pending", "2FA: holat 'pending'", stJson);
+
+    // 8.3 Tasdiqlangach → ok (avtomatik kirish)
+    emaktab.setNeeds2fa("ali1", false);
+    const stOk = await accountStatusRoute.GET(statusReq as never);
+    const stOkJson = (await stOk.json()) as Record<string, unknown>;
+    ok(stOkJson.state === "ok" && Boolean(stOkJson.profile), "tasdiqlangach status 'ok' + profil", stOkJson);
+    ok(Boolean(stOk.headers.get("set-cookie")?.includes("pwa_sid=")), "tasdiqlangach to'liq sessiya beriladi");
+  }
+
+  // 8.4 Oddiy (ega hisobisiz) yo'l: 2FA so'ralsa login pwa_accounts'da saqlanadi
+  const { saveAccount } = await import("../../src/lib/pwa");
+  await saveAccount("ustoz", "ustoz-pass", {
+    login: "ustoz",
+    name: "Ustoz Ustozov",
+    role: "teacher",
+    school: "1-maktab",
+    group: "9-A",
+  });
+  const legacySession = { login: "ustoz", name: "Ustoz Ustozov", role: "teacher", school: "1-maktab", group: "9-A" };
+  emaktab.setNeeds2fa("ustoz");
+  const legacySt = await accountStatusRoute.GET(
+    makeReq("/api/pwa/account/status", undefined, legacySession) as never,
+  );
+  const legacyJson = (await legacySt.json()) as Record<string, unknown>;
+  ok(
+    legacySt.status === 200 && legacyJson.state === "pending",
+    "oddiy yo'l: 'unknown' emas, 'pending' (login/parol saqlangandan qayta tekshiriladi)",
+    { status: legacySt.status, legacyJson },
+  );
+
+  emaktab.setNeeds2fa("ustoz", false);
+  const legacyOk = await accountStatusRoute.GET(makeReq("/api/pwa/account/status", undefined, legacySession) as never);
+  const legacyOkJson = (await legacyOk.json()) as Record<string, unknown>;
+  ok(legacyOkJson.state === "ok" && Boolean(legacyOkJson.profile), "oddiy yo'l: tasdiqlangach 'ok'", legacyOkJson);
+}
+
 console.log(`\nNatija: ${passed} ta tekshiruv o'tdi`);
 }
 

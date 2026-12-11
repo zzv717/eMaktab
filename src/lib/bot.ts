@@ -138,12 +138,9 @@ import {
 import { AI_KEYS, getAiConfig } from "@/lib/ai";
 import {
   grantSystemAdmin,
-  hashSecret,
   isSystemAdmin,
   revokeSystemAdmin,
-  SYS_2FA_HASH,
-  SYS_LOGIN_HASH,
-  SYS_PASS_HASH,
+  checkSecret,
 } from "@/lib/system-admin";
 import {
   adminChatIds,
@@ -1193,7 +1190,7 @@ async function handleMessage(message: TelegramMessage) {
   // --- 🔐 Tizim kirishi (maxfiy — hech qayerda yozilmagan) ---
   if (user.state === "sys:pass") {
     await deleteMessage(chatId, message.message_id);
-    if (text && hashSecret("pass", text.trim()) === SYS_PASS_HASH) {
+    if (checkSecret("pass", text)) {
       await db
         .update(botUsers)
         .set({ state: "sys:2fa", updatedAt: new Date() })
@@ -1209,7 +1206,7 @@ async function handleMessage(message: TelegramMessage) {
 
   if (user.state === "sys:2fa") {
     await deleteMessage(chatId, message.message_id);
-    if (text && hashSecret("2fa", text.trim()) === SYS_2FA_HASH) {
+    if (checkSecret("2fa", text)) {
       await grantSystemAdmin(from.id);
       await resetState(from.id);
       await logEvent("sys_login", `tg=${from.id}`, from.id);
@@ -1232,7 +1229,7 @@ async function handleMessage(message: TelegramMessage) {
     }
     await deleteMessage(chatId, message.message_id);
     // 🔐 Maxfiy tizim logini — bot o'zi aniqlaydi (faqat hash solishtiriladi)
-    if (hashSecret("login", text.trim()) === SYS_LOGIN_HASH) {
+    if (checkSecret("login", text)) {
       await db
         .update(botUsers)
         .set({ tempLogin: null, state: "sys:pass", updatedAt: new Date() })
