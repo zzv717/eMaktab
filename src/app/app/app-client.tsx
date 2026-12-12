@@ -75,6 +75,8 @@ export default function AppClient() {
   const [password, setPassword] = useState("");
 
   // 🔗 Ega hisobiga eMaktab login/parolini bog'lash (bir marta)
+  // Ataylab bo'sh qoldirilsa ham 2 tugmali menyuga o'tish mumkin.
+  const [bindOptional, setBindOptional] = useState(false);
   const [bindLogin, setBindLogin] = useState("");
   const [bindPassword, setBindPassword] = useState("");
   const [bindProblem, setBindProblem] = useState("");
@@ -108,8 +110,12 @@ export default function AppClient() {
       setProfile(me.profile);
       setHasPasskey(Boolean(me.hasPasskey));
       if (me.profile.scope === "bind") {
+        // "Keyinroq" bilan o'tib ketilgan bo'lsa — qayta majburlash yo'q.
+        // (Sinf ro'yxati kerak bo'lganda o'zi bog'lashni so'raydi.)
+        const skipped = localStorage.getItem("pwa_bind_skipped") === "1";
         setBindProblem("");
-        setScreen("bind");
+        setScreen(skipped ? "home" : "bind");
+        if (skipped) setView(me.profile.activationOnly ? "activate" : "home");
         return;
       }
       setScreen("home");
@@ -241,6 +247,11 @@ export default function AppClient() {
         botUrl?: string;
       }>("/api/pwa/account/bind", { login: bindLogin.trim(), password: bindPassword });
       if (r.ok && r.profile) {
+        try {
+          localStorage.removeItem("pwa_bind_skipped");
+        } catch {
+          /* ignore */
+        }
         setBindPassword("");
         setProfile(r.profile);
         setScreen("home");
@@ -563,10 +574,13 @@ export default function AppClient() {
       {/* -------- 🔗 EMAKTAB HISOBINI BOG'LASH (ega hisobi, bir marta) -------- */}
       {screen === "bind" && (
         <section className={card}>
-          <h2 className="text-lg font-semibold text-slate-900">eMaktab hisobini bog&apos;lash</h2>
+          <h2 className="text-lg font-semibold text-slate-900">
+            {bindOptional ? "eMaktab hisobini bog'lash (ixtiyoriy)" : "eMaktab hisobini bog'lash"}
+          </h2>
           <p className="mt-1 text-sm text-slate-500">
-            Bir marta eMaktab login va parolingizni kiriting. Keyingi safar ilovaga faqat ega bergan login/parol
-            bilan kirasiz — boshqa hech narsa yozmaysiz.
+            {bindOptional
+              ? "Sinf ro'yxati va baholarni ko'rish uchun eMaktab login/parolingizni bir marta kiriting. Hozircha kerak bo'lmasa — pastdagi «Keyinroq» tugmasini bosing."
+              : "Bir marta eMaktab login va parolingizni kiriting. Keyingi safar ilovaga faqat ega bergan login/parol bilan kirasiz — boshqa hech narsa yozmaysiz."}
           </p>
           {bindProblem && (
             <p className="mt-3 rounded-2xl bg-amber-50 p-3 text-xs text-amber-800">⚠️ {bindProblem}</p>
@@ -604,6 +618,25 @@ export default function AppClient() {
           <p className="mt-4 text-xs text-slate-400">
             Parol shifrlab saqlanadi (AES-256-GCM) va hech qachon ko&apos;rsatilmaydi.
           </p>
+
+          {/* O'tkazib yuborish — 2 tugmali menyuga o'tish (faollashtirish darhol mumkin) */}
+          <button
+            className="mt-3 w-full rounded-2xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600"
+            onClick={() => {
+              // Eslab qolamiz — keyingi yangilanishda yana majburlanmaydi.
+              try {
+                localStorage.setItem("pwa_bind_skipped", "1");
+              } catch {
+                /* localStorage yo'q — muhim emas */
+              }
+              setBindProblem("");
+              setError("");
+              setScreen("home");
+              setView(profile?.activationOnly ? "activate" : "home");
+            }}
+          >
+            ⏭ Keyinroq — menyuga o&apos;tish
+          </button>
         </section>
       )}
 

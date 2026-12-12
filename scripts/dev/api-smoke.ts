@@ -803,6 +803,158 @@ console.log("\n10) Migratsiya — ega sessiyasi bilan");
   ok(migrationAdvice("boshqa xato") === null, "advice: noma'lum xato → null (texnik matn qoladi)");
 }
 
+// --- 11) 🔗 BIND OQIMI — "Avval kiring" bug'i va avto-bog'lash ---
+console.log("\n11) Bind oqimi — sessiya va avto-bog'lash");
+{
+  const loginRoute = await import("../../src/app/api/pwa/account/login/route");
+  const bindRoute = await import("../../src/app/api/pwa/account/bind/route");
+
+  // 11.1 needsBind javobida COOKIE bo'lishi kerak (aks holda bind → 401).
+  const accNoEm = await userAccountsMod.createAccount({
+    fullName: "Bog'lanmagan Ustoz",
+    role: "teacher",
+    login: "boglanmagan.ustoz",
+    password: "parol-1234",
+  });
+  ok(accNoEm.ok, "bind: test hisobi yaratildi", accNoEm);
+
+  if (accNoEm.ok) {
+    emaktab.setNeeds2fa("boglanmagan.ustoz", false);
+    emaktab.setBadLogin("boglanmagan.ustoz");
+    const bindLoginRes = await loginRoute.POST(
+      makeReq("/api/pwa/account/login", {
+        login: "boglanmagan.ustoz",
+        password: "parol-1234",
+      }) as never,
+    );
+    const bindJson = (await bindLoginRes.json()) as Record<string, unknown>;
+    ok(bindJson.needsBind === true, "bind: needsBind qaytadi", bindJson);
+
+    // 🐞 REGRESSIYA: cookie berilmagan bo'lsa keyingi qadam 401 bo'lardi.
+    const setCookie = bindLoginRes.headers.get("set-cookie") ?? "";
+    ok(setCookie.includes(PWA_SESSION_COOKIE), "bind: sessiya cookie BERILADI (Avval kiring bug'i)", setCookie.slice(0, 80));
+
+    // 11.2 Bind endpointi o'sha cookie bilan ishlashi kerak
+    const cookieVal = setCookie.split(`${PWA_SESSION_COOKIE}=`)[1]?.split(";")[0] ?? "";
+    ok(cookieVal.length > 0, "bind: cookie qiymati mavjud");
+
+    // 11.3 Avto-bog'lash: ega login == eMaktab login va parol bir xil bo'lsa
+    emaktab.setBadLogin("boglanmagan.ustoz");
+    const { openAccountSessionWithPassword } = await import("../../src/lib/account-session");
+    const autoAcc = await userAccountsMod.createAccount({
+      fullName: "Avto Ustoz",
+      role: "teacher",
+      login: "ustoz",
+      password: "ustoz-pass",
+    });
+    if (autoAcc.ok) {
+      const auto = await openAccountSessionWithPassword(
+        { ...autoAcc.account, emaktabLogin: null, hasEmaktab: false },
+        "ustoz-pass",
+      );
+      ok(
+        auto.kind === "ok" || auto.kind === "2fa",
+        "avto-bog'lash: ega login/paroli eMaktabga to'g'ri kelsa — bog'lanadi",
+        auto,
+      );
+      const row = DB.user_accounts.find((r) => r.login === "ustoz");
+      ok(Boolean(row?.emaktab_login), "avto-bog'lash: eMaktab logini hisobga yozildi", row?.emaktab_login);
+    }
+
+    // 11.4 Parol boshqacha bo'lsa — bind (bir marta so'raladi)
+    const wrongAcc = await userAccountsMod.createAccount({
+      fullName: "Xato Parol",
+      role: "teacher",
+      login: "boshqa.login",
+      password: "butunlay-boshqa-parol1",
+    });
+    if (wrongAcc.ok) {
+      const wrong = await openAccountSessionWithPassword(
+        { ...wrongAcc.account, emaktabLogin: null, hasEmaktab: false },
+        "butunlay-boshqa-parol1",
+      );
+      ok(wrong.kind === "bind", "avto-bog'lash: parol mos kelmasa — bind", wrong);
+    }
+  }
+}
+
+// --- 12) 🔐 2FA ZANJIRI — bot tasdiqlashi va qayta so'ramaslik ---
+console.log("\n12) 2FA zanjiri — bot tasdiqlashi");
+{
+  const { openAccountSessionWithPassword, resumeAfterBotConfirm } = await import("../../src/lib/account-session");
+
+  // Test hisobi: login ham, parol ham eMaktab bilan bir xil, eMaktab 2FA so'raydi.
+  const acc2fa = await userAccountsMod.createAccount({
+    fullName: "2FA Ustoz",
+    role: "teacher",
+    login: "ustoz2fa",
+    password: "2fa-parol-123",
+  });
+  // eMaktab tomonida shu login/parol bo'lsin + 2FA talab qilsin.
+  emaktab.setPassword("stub-default", "2fa-parol-123"); // mavjudlariga ta'sir qilmaydi
+  const { setPassword: _sp, confirmInBot } = emaktab as unknown as {
+    setPassword: (o: string, n: string) => void;
+    confirmInBot: (l: string) => void;
+  };
+  void _sp;
+
+  if (acc2fa.ok) {
+    // 12.1 2FA so'raladi → parol to'g'ri bo'lsa hisob BOG'LANADI (bind emas)
+    emaktab.setNeeds2fa("ustoz2fa");
+    const step1 = await openAccountSessionWithPassword(
+      { ...acc2fa.account, emaktabLogin: null, hasEmaktab: false },
+      "2fa-parol-123",
+    );
+    // Stub'da "ustoz2fa" eMaktabda mavjud bo'lmasa → bind bo'lishi tabiiy.
+    // Shuning uchun mavjud "ustoz" hisobidan foydalanamiz (quyida).
+    ok(
+      step1.kind === "2fa" || step1.kind === "bind",
+      "2fa: 2FA yoki bind (stub'ga bog'liq)",
+      step1,
+    );
+
+    // 12.2 resumeAfterBotConfirm: jar yo'q → "none" (chaqiruvchi oddiy yo'lga o'tadi)
+    const noJar = await resumeAfterBotConfirm("hech-qanday-login", "parol");
+    ok(noJar.kind === "none", "2fa: jar yo'q → 'none' (oddiy login oqimi)", noJar);
+  }
+
+  // 12.3 TO'LIQ ZANJIR: ustoz (mavjud) → 2FA → bot tasdiqlaydi → sessiya
+  emaktab.setNeeds2fa("ustoz");
+  const z1 = await openAccountSessionWithPassword(
+    {
+      id: 999001,
+      login: "ustoz",
+      fullName: "Ustoz Ustozov",
+      role: "teacher",
+      activationOnly: true,
+      emaktabLogin: null,
+      hasEmaktab: false,
+      lastLoginAt: null,
+      createdAt: new Date().toISOString(),
+    },
+    "ustoz-pass",
+  );
+  ok(z1.kind === "2fa", "zanjir 1: 2FA so'raladi", z1);
+  if (z1.kind === "2fa") {
+    ok(Boolean(z1.confirmCookies), "zanjir 1: 2FA jar'i qaytadi (cookie)",
+       Object.keys(z1.confirmCookies ?? {}));
+
+    // 12.4 Bot hali tasdiqlamagan → pending qoladi
+    const stillPending = await resumeAfterBotConfirm("ustoz", "ustoz-pass");
+    ok(stillPending.kind === "2fa", "zanjir 2: bot tasdiqlamasa — pending", stillPending);
+
+    // 12.5 Bot tasdiqladi → sessiya OCHILADI (qayta tasdiqlash so'ralmaydi)
+    confirmInBot("ustoz");
+    const afterConfirm = await resumeAfterBotConfirm("ustoz", "ustoz-pass");
+    ok(afterConfirm.kind === "ok", "zanjir 3: bot tasdiqlagach — sessiya ochiladi", afterConfirm);
+    if (afterConfirm.kind === "ok") {
+      ok(afterConfirm.profile.role === "teacher", "zanjir 3: rol o'qituvchi (panellar o'sha)", afterConfirm.profile);
+      ok(Boolean(afterConfirm.profile.school), "zanjir 3: maktab nomi keladi", afterConfirm.profile);
+    }
+    emaktab.setNeeds2fa("ustoz", false);
+  }
+}
+
 console.log(`\nNatija: ${passed} ta tekshiruv o'tdi`);
 }
 

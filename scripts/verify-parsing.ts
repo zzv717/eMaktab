@@ -1535,7 +1535,7 @@ console.log("\n12) Ega hisoblari: login/parol generatsiyasi va 2FA oqimi");
   );
   check(
     "emaktab: 2FA statusi error bilan birga code qaytaradi",
-    emSrc.includes('{ status: "error", code: "2fa", botUrl: attempt.botUrl ?? EMAKTB_CONFIRM_BOT_URL, message: attempt.message }'),
+    /status: "error",\s*code: "2fa",\s*botUrl: attempt\.botUrl/.test(emSrc),
   );
 
   // 12.8 Sessiya va scope — manba kodida
@@ -1726,6 +1726,51 @@ console.log("\n15) Migratsiya — ega sessiyasi bilan");
   check("UI: tugma /api/owner/migrate ni chaqiradi", uiSrc.includes('"/api/owner/migrate"'));
   check("UI: secret yozish shart emasligi aytiladi", uiSrc.includes("maxfiy so") && uiSrc.includes("yozish shart emas"));
   check("UI: secret havolasi yashirin (details)", uiSrc.includes("<details") && uiSrc.includes("migrate-schema"));
+}
+
+
+// ---------------------------------------------------------------------------
+// 16) 🔐 2FA ZANJIRI va BIND OQIMI (bot tasdiqlagach qayta so'ramaslik)
+// ---------------------------------------------------------------------------
+console.log("\n16) 2FA zanjiri va bind oqimi");
+{
+  const emSrc = readFileSync("src/lib/emaktab.ts", "utf8");
+  check("2fa: login natijasi cookie'larni qaytaradi", emSrc.includes("cookies: form.cookies"));
+  check("2fa: resumeAfterConfirm mavjud", emSrc.includes("export async function resumeAfterConfirm"));
+  check("2fa: tasdiqlangach sessiya tiklanadi", emSrc.includes("const session = await buildSession(jar, login"));
+
+  const asSrc = readFileSync("src/lib/account-session.ts", "utf8");
+  check("2fa: 2FA jar'i saqlanadi", asSrc.includes("saveConfirmCookies"));
+  check("2fa: resumeAfterBotConfirm mavjud", asSrc.includes("export async function resumeAfterBotConfirm"));
+  check("2fa: jar yo'q → 'none' (oddiy yo'lga o'tish)", asSrc.includes('{ kind: "none" }'));
+  check(
+    "bind: avto-bog'lash (ega login/paroli eMaktabga sinab ko'riladi)",
+    asSrc.includes("export async function openAccountSessionWithPassword"),
+  );
+  check("bind: 2FA'da parol to'g'ri → hisob bog'lanadi", asSrc.includes("attachEmaktabCredentials(account.id, account.login, appPassword)"));
+
+  // 🐞 REGRESSIYA: needsBind javobida cookie bo'lmasa bind → "Avval kiring" (401)
+  const loginSrc = readFileSync("src/app/api/pwa/account/login/route.ts", "utf8");
+  const bindBlock = loginSrc.split('opened.kind === "bind"')[1] ?? "";
+  check(
+    "bug: needsBind javobida sessiya cookie beriladi",
+    bindBlock.includes("issueSessionCookie(res, bindProfile(v.account))"),
+  );
+  check("bug: bind route 'Avval kiring' faqat sessiya yo'qda", readFileSync("src/app/api/pwa/account/bind/route.ts", "utf8").includes("Avval kiring"));
+
+  // status: 2FA kutishda parol bilan login qilinmasin (captcha sababi)
+  const statusSrc = readFileSync("src/app/api/pwa/account/status/route.ts", "utf8");
+  check(
+    "2fa: kutish oynasida parol bilan login QILINMAYDI (captcha oldini olish)",
+    statusSrc.includes('session.scope === "bind"') && statusSrc.includes("resumeAfterBotConfirm"),
+  );
+  check("2fa: tasdiqlangach 'confirmed' bayrog'i", statusSrc.includes("confirmed: true"));
+
+  // UI: bind'ni o'tkazib yuborish
+  const appSrc = readFileSync("src/app/app/app-client.tsx", "utf8");
+  check("UI: «Keyinroq — menyuga o'tish» tugmasi", /Keyinroq — menyuga o&?apos;?tish/.test(appSrc));
+  check("UI: o'tkazib yuborish eslab qolinadi", appSrc.includes("pwa_bind_skipped"));
+  check("UI: 'Avval kiring' xatosi ko'rsatilmaydi (o'z xatosi bilan)", !appSrc.includes('"Avval kiring"'));
 }
 
 console.log(`\nNatija: ${passed} o'tdi, ${failed} yiqildi`);

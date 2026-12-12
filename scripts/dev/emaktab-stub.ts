@@ -47,9 +47,10 @@ const NAMES_BY_LOGIN_STUB: Record<string, { role: string; fullName: string }> = 
   ota2: { role: "parent", fullName: "Tursunov Ota" },
 };
 
-function session(login: string, role: string, fullName: string) {
+function session(login: string, role: string, fullName: string, cookies?: Record<string, string>) {
   return {
-    cookies: { UZDnevnikAuth_a: "stub-cookie", t0: "stub" },
+    // Tasdiqlangan sessiyada 2FA jar'i ham saqlanadi (haqiqiy eMaktab kabi).
+    cookies: { UZDnevnikAuth_a: "stub-cookie", t0: "stub", ...(cookies ?? {}) },
     userId: "777",
     role,
     fullName,
@@ -71,6 +72,8 @@ export async function loginEmaktab(login: string, password: string) {
       status: "error",
       code: "2fa",
       botUrl: "https://t.me/emaktab_auth_bot",
+      // Haqiqiy eMaktab kabi: 2FA sahifasida "yarim tasdiqlangan" jar qoladi.
+      cookies: { UZDnevnikAuth2fa: `pending-${key}` },
       message: "eMaktab hisobingizni tasdiqlashni so'ramoqda.",
     } as const;
   }
@@ -154,4 +157,44 @@ export async function fetchClassMembers(_session: unknown, classId: string, clas
   }
   const info = await classCache;
   return { ...info, classId, className };
+}
+
+
+/**
+ * 🔐 Bot tasdiqlagach sessiyani tiklash (haqiqiy `resumeAfterConfirm` ning stub'i).
+ *
+ * Haqiqiy eMaktabda: 2FA jar'i bilan login sahifasi ochiladi va tasdiqlangan
+ * qurilma avtomatik kiradi. Stub'da: jar'da `UZDnevnikAuth2fa` bo'lsa va login
+ * 2FA ro'yxatidan CHIQARILGAN bo'lsa (ya'ni bot tasdiqlagan) — sessiya beriladi.
+ */
+export async function resumeAfterConfirm(
+  cookies: Record<string, string>,
+  login: string,
+): Promise<
+  | { status: "ok"; session: Awaited<ReturnType<typeof session>> }
+  | { status: "error"; message: string; code?: "2fa"; botUrl?: string; cookies?: Record<string, string> }
+> {
+  const key = login.trim().toLowerCase();
+  if (!cookies || Object.keys(cookies).length === 0) {
+    return { status: "error", message: "Tasdiqlash sessiyasi yo'q" };
+  }
+  // Hali tasdiqlanmagan (2FA ro'yxatida) → yana pending.
+  if (NEEDS_2FA.has(key)) {
+    return {
+      status: "error",
+      code: "2fa",
+      botUrl: "https://t.me/emaktab_auth_bot",
+      cookies,
+      message: "Bot hali tasdiqlashni qabul qilmagan.",
+    };
+  }
+  // Tasdiqlangan → sessiya (2FA cookie'si "qurilma eslab qolindi" belgisi).
+  const rule = NAMES_BY_LOGIN_STUB[key];
+  if (!rule) return { status: "error", message: "Hisob topilmadi" };
+  return { status: "ok", session: session(key, rule.role, rule.fullName, { ...cookies }) };
+}
+
+/** Bot "tasdiqladi" deb belgilash (test uchun). */
+export function confirmInBot(login: string): void {
+  NEEDS_2FA.delete(login.trim().toLowerCase());
 }

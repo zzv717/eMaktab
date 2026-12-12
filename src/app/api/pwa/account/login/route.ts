@@ -9,7 +9,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { issueSessionCookie, type PwaProfile } from "@/lib/pwa";
 import { verifyAccount } from "@/lib/user-accounts";
-import { openAccountSession } from "@/lib/account-session";
+import { openAccountSessionWithPassword } from "@/lib/account-session";
 
 export const dynamic = "force-dynamic";
 
@@ -20,11 +20,14 @@ export const dynamic = "force-dynamic";
  * 2FA oynasi 8 soniyada bir marta holatni shu sessiya orqali tekshiradi va
  * tasdiqlangach darhol to'liq sessiyaga o'tadi.
  */
-function issueConfirmSession(
-  res: NextResponse,
-  account: { id: number; login: string; fullName: string | null; role: string; activationOnly: boolean },
-): void {
-  const profile: PwaProfile = {
+function bindProfile(account: {
+  id: number;
+  login: string;
+  fullName: string | null;
+  role: string;
+  activationOnly: boolean;
+}): PwaProfile {
+  return {
     login: account.login,
     name: account.fullName || account.login,
     role: account.role,
@@ -33,9 +36,10 @@ function issueConfirmSession(
     accountId: account.id,
     accountLogin: account.login,
     activationOnly: account.activationOnly,
-    scope: "bind", // bind = ma'lumot panellari yopiq (qo'shimcha bayroq kerak emas)
+    // bind = ma'lumot panellari yopiq, lekin /api/pwa/account/bind uchun
+    // sessiya ANIQ kerak (aks holda "Avval kiring" 401 chiqadi).
+    scope: "bind",
   };
-  issueSessionCookie(res, profile);
 }
 
 export async function POST(req: NextRequest) {
@@ -59,7 +63,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const opened = await openAccountSession(v.account).catch(
+  const opened = await openAccountSessionWithPassword(v.account, password).catch(
     (error: unknown) =>
       ({
         kind: "error",
@@ -72,7 +76,11 @@ export async function POST(req: NextRequest) {
     return res;
   }
   if (opened.kind === "bind") {
-    return NextResponse.json({ ok: true, needsBind: true });
+    // ⚠️ MUHIM: cookie berilmasa keyingi /api/pwa/account/bind "Avval kiring" (401)
+    // qaytaradi va odam eMaktab login/parolini hech qachon bog'lay olmaydi.
+    const res = NextResponse.json({ ok: true, needsBind: true });
+    issueSessionCookie(res, bindProfile(v.account));
+    return res;
   }
   if (opened.kind === "2fa") {
     const res = NextResponse.json({
@@ -83,7 +91,7 @@ export async function POST(req: NextRequest) {
       account: { id: v.account.id, login: v.account.login },
     });
     // Muhim: sessiya berilmasa status route 401 beradi va oyna o'zi yopilmaydi.
-    issueConfirmSession(res, v.account);
+    issueSessionCookie(res, bindProfile(v.account));
     return res;
   }
   if (opened.kind === "captcha") {
@@ -94,14 +102,18 @@ export async function POST(req: NextRequest) {
       message: opened.message,
       account: { id: v.account.id, login: v.account.login },
     });
-    issueConfirmSession(res, v.account);
+    issueSessionCookie(res, bindProfile(v.account));
     return res;
   }
-  // invalid | error — hisob kirishga yaroqli, lekin eMaktab hisobi ishlamayapti.
-  return NextResponse.json({
+  // invalid | error | none — hisob kirishga yaroqli, lekin eMaktab hisobi ishlamayapti.
+  const problem = "message" in opened ? opened.message : "";
+  const res = NextResponse.json({
     ok: true,
     needsBind: true,
-    emaktabProblem: opened.message,
+    emaktabProblem: problem,
     account: { id: v.account.id, login: v.account.login },
   });
+  // ⚠️ Cookie majburiy — aks holda bind route "Avval kiring" (401) beradi.
+  issueSessionCookie(res, bindProfile(v.account));
+  return res;
 }
