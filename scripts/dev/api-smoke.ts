@@ -119,6 +119,22 @@ function makeReq(url: string, body?: unknown, session?: Record<string, unknown>)
   });
 }
 
+// Ega sessiyasi bilan so'rov (owner_sid cookie) — /api/owner/* uchun.
+function makeOwnerReq(url: string, body?: unknown): Request {
+  const payload = encryptSecret(JSON.stringify({ owner: "ega", exp: Date.now() + 60000 }));
+  const req = new Request(`http://localhost${url}`, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { "content-type": "application/json", cookie: `owner_sid=${encodeURIComponent(payload)}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const u = new URL(`http://localhost${url}`);
+  return Object.assign(req, {
+    // Next.js cookie'larni avtomatik decode qiladi — shu yerda ham xuddi shunday
+    cookies: { get: (n: string) => (n === "owner_sid" ? { value: payload } : undefined) },
+    nextUrl: { pathname: u.pathname, searchParams: u.searchParams },
+  });
+}
+
 let passed = 0;
 function ok(cond: boolean, name: string, extra?: unknown) {
   if (cond) {
@@ -718,11 +734,11 @@ console.log("\n9) Baza xatosi — tushunarli xabar");
     [
       'relation "user_accounts" does not exist',
       "migratsiya qilinmagan",
-      "jadval yo'q → migratsiya havolasi",
+      "jadval yo'q → migratsiya",
     ],
     [
       'column "password_enc" of relation "user_accounts" does not exist',
-      "migratsiyani qayta ishga tushiring",
+      "Bazani tuzatish",
       "ustun yo'q → migratsiya",
     ],
     ["connect ECONNREFUSED 127.0.0.1:5432", "DATABASE_URL", "ulanish yo'q → DATABASE_URL"],
@@ -734,6 +750,57 @@ console.log("\n9) Baza xatosi — tushunarli xabar");
     ok(msg.includes(expect), `db: ${name}`, msg);
   }
   ok(describeAccountDbError(new Error("boshqa xato")).length > 0, "db: noma'lum xato ham matn qaytaradi");
+}
+
+// --- 10) 🔧 MIGRATSIYA — ega sessiyasi bilan (secret kerak emas) ---
+console.log("\n10) Migratsiya — ega sessiyasi bilan");
+{
+  const migrateRoute = await import("../../src/app/api/owner/migrate/route");
+
+  // 10.1 Egadan boshqa hech kim ishga tushira olmaydi
+  const noAuth = await migrateRoute.POST(
+    Object.assign(new Request("http://localhost/api/owner/migrate", { method: "POST", body: "{}" }), {
+      cookies: { get: () => undefined },
+      nextUrl: { pathname: "/api/owner/migrate", searchParams: new URLSearchParams() },
+    }) as never,
+  );
+  const noAuthJson = (await noAuth.json()) as Record<string, unknown>;
+  ok(noAuth.status === 401, "migrate: sessiyasiz → 401", noAuthJson);
+  ok(noAuthJson.needsOwner === true, "migrate: needsOwner bayrog'i", noAuthJson);
+
+  // 10.2 Ega bilan → migratsiya ishlaydi (test bazasi: db-stub)
+  const ownerRes = await migrateRoute.POST(makeOwnerReq("/api/owner/migrate", {}) as never);
+  const ownerJson = (await ownerRes.json()) as Record<string, unknown>;
+  ok(ownerRes.status === 200, "migrate: ega bilan → 200", ownerJson);
+  ok(typeof ownerJson.passed === "number" && (ownerJson.passed as number) > 0, "migrate: nechta amal bajarilgani qaytadi", ownerJson);
+  ok(ownerJson.userAccountsExists === true, "migrate: user_accounts borligi tekshiriladi", ownerJson);
+
+  // 10.3 Sirli yo'l noto'g'ri secret bilan → 403 + osonroq yo'l ko'rsatiladi
+  const adminRoute = await import("../../src/app/api/admin/migrate-schema/route");
+  const wrongSecret = await adminRoute.GET(
+    Object.assign(new Request("http://localhost/api/admin/migrate-schema?secret=xato"), {
+      cookies: { get: () => undefined },
+      nextUrl: { pathname: "/api/admin/migrate-schema", searchParams: new URLSearchParams("secret=xato") },
+    }) as never,
+  );
+  const wrongJson = (await wrongSecret.json()) as Record<string, unknown>;
+  ok(wrongSecret.status === 403, "secret: noto'g'ri → 403", wrongJson);
+  ok(typeof wrongJson.hint === "string" && (wrongJson.hint as string).includes("/owner"), "secret: 403'da osonroq yo'l aytiladi", wrongJson);
+  ok(wrongJson.easierPath === "/owner", "secret: easierPath = /owner", wrongJson);
+
+  // 10.4 Xato matni qisqa bo'lishi + amaliy maslahat berilishi
+  const { migrationAdvice } = await import("../../src/lib/schema-migrate");
+  ok(
+    migrationAdvice("connect ECONNREFUSED 127.0.0.1:5432")?.includes("DATABASE_URL") === true,
+    "advice: ulanish xatosi → DATABASE_URL",
+    migrationAdvice("connect ECONNREFUSED"),
+  );
+  ok(
+    migrationAdvice("password authentication failed for user")?.includes("parol") === true,
+    "advice: parol xatosi → aniq yo'l",
+    migrationAdvice("password authentication failed"),
+  );
+  ok(migrationAdvice("boshqa xato") === null, "advice: noma'lum xato → null (texnik matn qoladi)");
 }
 
 console.log(`\nNatija: ${passed} ta tekshiruv o'tdi`);

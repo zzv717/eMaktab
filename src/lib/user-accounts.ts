@@ -88,14 +88,14 @@ export function describeAccountDbError(error: unknown): string {
   // Avval USTUN xatosi (jadval bor, lekin eski ko'rinishda) — aniqroq xabar.
   if (low.includes("column") && low.includes("does not exist")) {
     return (
-      "`user_accounts` jadvali eski ko'rinishda — migratsiyani qayta ishga tushiring: " +
-      "/api/admin/migrate-schema?secret=<TELEGRAM_WEBHOOK_SECRET>"
+      "`user_accounts` jadvali eski ko'rinishda — ega panelidagi «🔧 Bazani tuzatish» " +
+      "tugmasini bosing (yoki /api/admin/migrate-schema?secret=<TELEGRAM_WEBHOOK_SECRET>)"
     );
   }
   if (low.includes("user_accounts") && (low.includes("does not exist") || low.includes("relation"))) {
     return (
       "Bazada `user_accounts` jadvali yo'q — migratsiya qilinmagan. " +
-      "Brauzerda bir marta oching: /api/admin/migrate-schema?secret=<TELEGRAM_WEBHOOK_SECRET>"
+      "Ega panelida «🔧 Bazani tuzatish» tugmasini bosing — jadvallar o'zi yaratiladi."
     );
   }
   if (low.includes("unique") || low.includes("duplicate key")) {
