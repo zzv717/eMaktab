@@ -1773,5 +1773,22 @@ console.log("\n16) 2FA zanjiri va bind oqimi");
   check("UI: 'Avval kiring' xatosi ko'rsatilmaydi (o'z xatosi bilan)", !appSrc.includes('"Avval kiring"'));
 }
 
+
+// ---------------------------------------------------------------------------
+// 17) 🩺 HEALTH — sxema holati (login/parol yaratish ishlaydimi?)
+// ---------------------------------------------------------------------------
+console.log("\n17) Health — sxema holati");
+{
+  const hSrc = readFileSync("src/app/api/health/route.ts", "utf8");
+  check("health: user_accounts borligi tekshiriladi", hSrc.includes("to_regclass('user_accounts')"));
+  check("health: canCreateAccounts bayrog'i", hSrc.includes("canCreateAccounts"));
+  check("health: yo'q bo'lsa aniq maslahat", hSrc.includes("Bazani tuzatish"));
+  check(
+    "health: sir oshkor qilinmaydi",
+    !hSrc.includes("SYS_PASS") && !hSrc.includes("DATABASE_URL") && !hSrc.includes("password"),
+  );
+  check("health: asosiy sog'liq saqlanadi (ok/db)", hSrc.includes('db: "ok"'));
+}
+
 console.log(`\nNatija: ${passed} o'tdi, ${failed} yiqildi`);
 process.exit(failed > 0 ? 1 : 0);
