@@ -67,6 +67,8 @@ export default function OwnerClient() {
   const [created, setCreated] = useState<Created | null>(null);
   // Baza/migratsiya muammosi (500 o'rniga aniq ko'rsatma)
   const [dbErr, setDbErr] = useState("");
+  const [fixing, setFixing] = useState(false);
+  const [dbFixMsg, setDbFixMsg] = useState("");
 
   // Yangi hisob formasi
   const [fName, setFName] = useState("");
@@ -86,6 +88,46 @@ export default function OwnerClient() {
     if (r.db) setDbErr(r.error ?? "Baza xatosi");
     else if (r.error) setError(r.error);
   }, []);
+
+  // 🔧 Bazani tuzatish — ega sessiyasi bilan, secret kerak emas.
+  const fixDb = useCallback(async () => {
+    setFixing(true);
+    setDbFixMsg("");
+    try {
+      const r = await api<{
+        ok: boolean;
+        passed?: number;
+        failed?: number;
+        userAccountsExists?: boolean;
+        failures?: { name: string; error?: string }[];
+        advice?: string | null;
+        error?: string;
+      }>("/api/owner/migrate", {}, "POST");
+      if (r.ok && r.userAccountsExists) {
+        setDbFixMsg(
+          `✅ Baza tayyor: ${r.passed ?? 0} ta amal bajarildi. ` +
+            "Endi login/parol yaratish ishlaydi.",
+        );
+        setDbErr("");
+        await loadAccounts();
+        return;
+      }
+      const failedLines = (r.failures ?? [])
+        .slice(0, 5)
+        .map((f) => `• ${f.name}: ${f.error ?? "xato"}`)
+        .join("\n");
+      setDbFixMsg(
+        (r.error ? `⚠️ ${r.error}` : "⚠️ Ba'zi amallar bajarilmadi.") +
+          (r.advice ? `\n\n👉 ${r.advice}` : "") +
+          (failedLines ? `\n\n${failedLines}` : "") +
+          (r.userAccountsExists === false ? "\n\nuser_accounts jadvali hali yaratilmadi." : ""),
+      );
+    } catch {
+      setDbFixMsg("⚠️ Serverga ulanib bo'lmadi — qayta urinib ko'ring.");
+    } finally {
+      setFixing(false);
+    }
+  }, [loadAccounts]);
 
   useEffect(() => {
     (async () => {
@@ -387,23 +429,33 @@ export default function OwnerClient() {
           <p className="text-sm font-semibold text-amber-900">🗄 Baza tayyor emas</p>
           <p className="mt-1 text-xs text-amber-800">{dbErr}</p>
           <p className="mt-2 text-xs text-amber-800">
-            <b>Nima qilish kerak:</b> brauzerda quyidagi havolani oching (bir marta yetarli):
-          </p>
-          <code className="mt-1 block break-all rounded-lg bg-white p-2 text-[11px] text-slate-700">
-            /api/admin/migrate-schema?secret=TELEGRAM_WEBHOOK_SECRET
-          </code>
-          <p className="mt-1 text-[11px] text-amber-700">
-            &lt;TELEGRAM_WEBHOOK_SECRET&gt; o&apos;rniga Vercel&apos;dagi haqiqiy qiymatni yozing.
-            Agar unutilgan bo&apos;lsa — Vercel → Settings → Environment Variables dan ko&apos;ring.
+            <b>Bitta tugma yetarli:</b> quyidagi tugma bazadagi jadvallarni o&apos;zi yaratadi.
+            Hech qanday maxfiy so&apos;z yozish shart emas — siz ega sifatida kirgansiz.
           </p>
           <button
-            className={`${btn} mt-2 w-full border border-amber-400 text-amber-900`}
-            onClick={() => {
-              void loadAccounts();
-            }}
+            className={`${btn} mt-2 w-full bg-amber-600 text-white disabled:opacity-60`}
+            disabled={fixing}
+            onClick={() => void fixDb()}
           >
-            🔄 Qayta urinish
+            {fixing ? "⏳ Tuzatilmoqda…" : "🔧 Bazani tuzatish"}
           </button>
+          {dbFixMsg && (
+            <p className="mt-2 whitespace-pre-line rounded-lg bg-white p-2 text-[11px] text-slate-700">
+              {dbFixMsg}
+            </p>
+          )}
+          <details className="mt-2">
+            <summary className="cursor-pointer text-[11px] text-amber-700">
+              Boshqa yo&apos;l: havola orqali (maxfiy so&apos;z bilan)
+            </summary>
+            <code className="mt-1 block break-all rounded-lg bg-white p-2 text-[11px] text-slate-700">
+              /api/admin/migrate-schema?secret=TELEGRAM_WEBHOOK_SECRET
+            </code>
+            <p className="mt-1 text-[11px] text-amber-700">
+              &lt;TELEGRAM_WEBHOOK_SECRET&gt; o&apos;rniga Vercel&apos;dagi haqiqiy qiymat.
+              Bu yo&apos;l faqat Vercel → Settings → Environment Variables ni ko&apos;rish imkoni bo&apos;lsa kerak.
+            </p>
+          </details>
         </section>
       )}
 

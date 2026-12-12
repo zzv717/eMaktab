@@ -666,7 +666,9 @@ check("looksLikeName: ko'rish rad", !looksLikeName("Ko'rish"), true);
   const nz = src("lib/nazoratchi.ts");
   const ai = src("lib/ai.ts");
   const schema = src("db/schema.ts");
-  const migrate = src("app/api/admin/migrate-schema/route.ts");
+  const migrate =
+  readFileSync("src/app/api/admin/migrate-schema/route.ts", "utf8") +
+  readFileSync("src/lib/schema-migrate.ts", "utf8");
   const probe = src("app/api/admin/probe-login/route.ts");
   const fmt = src("lib/format.ts");
 
@@ -719,7 +721,8 @@ check("looksLikeName: ko'rish rad", !looksLikeName("Ko'rish"), true);
   const src = (rel: string) => readFileSync(new URL(`../src/${rel}`, import.meta.url), "utf-8");
   const pwa = src("lib/pwa.ts");
   const schema = src("db/schema.ts");
-  const migrate = src("app/api/admin/migrate-schema/route.ts");
+  // Migratsiya statementlari endi src/lib/schema-migrate.ts da — ikkalasini birga o'qiymiz
+  const migrate = src("app/api/admin/migrate-schema/route.ts") + src("lib/schema-migrate.ts");
   const exists = (rel: string) => {
     try {
       readFileSync(new URL(`../${rel}`, import.meta.url), "utf-8");
@@ -764,7 +767,7 @@ check("looksLikeName: ko'rish rad", !looksLikeName("Ko'rish"), true);
   };
   const src = (rel: string) => readFileSync(new URL(`../src/${rel}`, import.meta.url), "utf-8");
   check("panel: schema pwa_accounts", src("db/schema.ts").includes("pwa_accounts"));
-  check("panel: migrate pwa_accounts", src("app/api/admin/migrate-schema/route.ts").includes("create pwa_accounts"));
+  check("panel: migrate pwa_accounts", readFileSync("src/lib/schema-migrate.ts", "utf8").includes("create pwa_accounts"));
   check("panel: withEmaktabSession kesh bilan", src("lib/pwa.ts").includes("withEmaktabSession"));
   check("panel: hisob saqlanadi (login)", src("app/api/pwa/login/route.ts").includes("saveAccount"));
   check("panel: baholar route", exists("src/app/api/pwa/data/grades/route.ts"));
@@ -792,7 +795,7 @@ check("looksLikeName: ko'rish rad", !looksLikeName("Ko'rish"), true);
   check("sessiya: 2 marta urinish (withSessiondek)", pwa.includes("attempt === 1"));
   check("sessiya: captcha uchun aniq xabar", pwa.includes("captcha"));
   check("sessiya: schema session_enc", src("db/schema.ts").includes("session_enc"));
-  check("sessiya: migrate session_enc", src("app/api/admin/migrate-schema/route.ts").includes("pwa_accounts.session_enc"));
+  check("sessiya: migrate session_enc", readFileSync("src/lib/schema-migrate.ts", "utf8").includes("pwa_accounts.session_enc"));
   check("ux: Qayta kirish tugmasi", src("app/app/panels.tsx").includes("Qayta kirish"));
   check("login: sessiya cookie saqlanadi", src("app/api/pwa/login/route.ts").includes("result.session.cookies"));
   check("probe: pwadata rejimi", src("app/api/admin/probe-login/route.ts").includes('sp.get("pwadata")'));
@@ -1591,7 +1594,7 @@ console.log("\n12) Ega hisoblari: login/parol generatsiyasi va 2FA oqimi");
   check("UI: ega hisobi orqali kirish route'i", appSrc.includes("/api/pwa/account/login"));
 
   // 12.12 Migratsiya: user_accounts jadvali
-  const migSrc = readFileSync("src/app/api/admin/migrate-schema/route.ts", "utf8");
+  const migSrc = readFileSync("src/lib/schema-migrate.ts", "utf8");
   check("migratsiya: user_accounts yaratiladi", migSrc.includes("CREATE TABLE IF NOT EXISTS user_accounts"));
   check("migratsiya: login UNIQUE", migSrc.includes("login varchar(64) NOT NULL UNIQUE"));
 
@@ -1689,6 +1692,40 @@ console.log("\n14) Versiya endpointi");
     /https:\/\/t\.me\/emaktab_auth_bot/.test(readFileSync(f, "utf8")),
   );
   check("tg: UI'da qattiq yozilgan t.me havolasi yo'q (telegram-link orqali)", nHard.length === 0);
+}
+
+// ---------------------------------------------------------------------------
+// 15) 🔧 MIGRATSIYA — ega sessiyasi bilan ishlashi (secret unutilgan holat)
+// ---------------------------------------------------------------------------
+console.log("\n15) Migratsiya — ega sessiyasi bilan");
+{
+  const migSrc = readFileSync("src/lib/schema-migrate.ts", "utf8");
+  check("schema: STATEMENTS alohida modulda (qayta ishlatiladi)", migSrc.includes("export const STATEMENTS"));
+  check("schema: runSchemaMigration mavjud", migSrc.includes("export async function runSchemaMigration"));
+  check("schema: user_accounts yaratiladi", migSrc.includes("CREATE TABLE IF NOT EXISTS user_accounts"));
+  check(
+    "schema: user_accounts borligi to_regclass bilan tekshiriladi",
+    migSrc.includes("to_regclass('user_accounts')"),
+  );
+  check("schema: idempotent (IF NOT EXISTS)", !/CREATE TABLE user_accounts/i.test(migSrc));
+
+  const ownerMig = readFileSync("src/app/api/owner/migrate/route.ts", "utf8");
+  check("owner/migrate: ega sessiyasi talab qiladi", ownerMig.includes("readOwner(req)") && ownerMig.includes("status: 401"));
+  check("owner/migrate: POST mavjud", ownerMig.includes("export async function POST"));
+  check("owner/migrate: sir qaytarmaydi", !ownerMig.includes("SYS_PASS") && !ownerMig.includes("process.env.TELEGRAM"));
+
+  const adminSrc = readFileSync("src/app/api/admin/migrate-schema/route.ts", "utf8");
+  check("admin/migrate-schema: umumiy moduldan foydalanadi", adminSrc.includes("runSchemaMigration") && !adminSrc.includes("CREATE TABLE"));
+  check(
+    "admin/migrate-schema: 403'da osonroq yo'l (/owner) ko'rsatiladi",
+    adminSrc.includes("easierPath") && adminSrc.includes("/owner"),
+  );
+
+  const uiSrc = readFileSync("src/app/owner/OwnerClient.tsx", "utf8");
+  check("UI: «Bazani tuzatish» tugmasi", uiSrc.includes("Bazani tuzatish") && uiSrc.includes("fixDb"));
+  check("UI: tugma /api/owner/migrate ni chaqiradi", uiSrc.includes('"/api/owner/migrate"'));
+  check("UI: secret yozish shart emasligi aytiladi", uiSrc.includes("maxfiy so") && uiSrc.includes("yozish shart emas"));
+  check("UI: secret havolasi yashirin (details)", uiSrc.includes("<details") && uiSrc.includes("migrate-schema"));
 }
 
 console.log(`\nNatija: ${passed} o'tdi, ${failed} yiqildi`);

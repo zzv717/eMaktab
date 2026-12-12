@@ -365,6 +365,31 @@ export function camelCaseRows(table: unknown, rows: Row[]): Row[] {
   });
 }
 
+// 🗄 Sxema migratsiyasi uchun: `db.execute(sql`…`)` stub'i.
+// Haqiqiy Drizzle `sql.raw()` va `sql`…`` ni Query obyekti deb qaytaradi —
+// shu yerda ularning matnini ajratib olamiz va jadval yaratilgan deb belgilaymiz.
+type SqlLike = { queryChunks?: unknown[]; sql?: string; rawQuery?: unknown };
+
+function sqlText(q: unknown): string {
+  const o = q as SqlLike;
+  if (typeof o?.sql === "string") return o.sql;
+  // drizzle sql`` — queryChunks ichida StringChunk { value: [...] } bo'ladi
+  const chunks = o?.queryChunks;
+  if (Array.isArray(chunks)) {
+    return chunks
+      .map((c) => {
+        const ch = c as { value?: unknown };
+        if (Array.isArray(ch?.value)) return ch.value.join("");
+        if (typeof ch?.value === "string") return ch.value;
+        return "";
+      })
+      .join("");
+  }
+  return String(q);
+}
+
+export const executedSql: string[] = [];
+
 export const db = {
   select: (fields?: Record<string, unknown>) => ({
     from: (table: unknown) => selectBuilder(table, fields),
@@ -372,6 +397,37 @@ export const db = {
   insert: (table: unknown) => insertBuilder(table),
   update: (table: unknown) => updateBuilder(table),
   delete: (table: unknown) => deleteBuilder(table),
+  // Migratsiya statementlari — muvaffaqiyatli bajarilgan deb hisoblanadi.
+  execute: async (q: unknown) => {
+    const text = sqlText(q);
+    executedSql.push(text);
+    // Tekshiruv so'rovlari haqiqiy natija kutadi
+    if (/to_regclass\(\s*'user_accounts'\s*\)/i.test(text)) {
+      return { rows: [{ t: "user_accounts" }] };
+    }
+    if (/information_schema\.columns/i.test(text) && /user_accounts/i.test(text)) {
+      return {
+        rows: [
+          { column_name: "id" },
+          { column_name: "login" },
+          { column_name: "password_enc" },
+          { column_name: "full_name" },
+          { column_name: "role" },
+          { column_name: "activation_only" },
+          { column_name: "emaktab_login" },
+          { column_name: "emaktab_password_enc" },
+          { column_name: "last_login_at" },
+          { column_name: "revoked_at" },
+          { column_name: "created_at" },
+          { column_name: "updated_at" },
+        ],
+      };
+    }
+    if (/information_schema\.columns/i.test(text)) {
+      return { rows: [{ column_name: "id" }] };
+    }
+    return { rows: [] };
+  },
 };
 
 export async function logError(): Promise<void> {}
