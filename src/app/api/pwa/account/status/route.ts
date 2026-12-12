@@ -110,9 +110,7 @@ export async function GET(req: NextRequest) {
     if (opened.kind === "invalid") {
       return NextResponse.json({ ok: true, state: "invalid", message: opened.message });
     }
-    if (opened.kind === "bind") {
-      return NextResponse.json({ ok: true, state: "bind" });
-    }
+    // ⛔ Bog'lash holati YO'Q — bog'lanmagan hisob endi darhol kiradi.
     return NextResponse.json({
       ok: true,
       state: "error",

@@ -384,6 +384,20 @@ console.log("\n5) Ega paneli — login/parol generatsiyasi");
   );
   ok(good.status === 401, "noto'g'ri parol — 401", await good.json());
 
+  // Noto'g'ri parol → 401 aniq xato (bog'lash taklifi emas).
+  const wrongPass = await accountLoginRoute.POST(
+    makeReq("/api/pwa/account/login", {
+      login: created.ok ? created.account.login : "",
+      password: "butunlay-xato-parol",
+    }) as never,
+  );
+  const wrongPassJson = (await wrongPass.json()) as Record<string, unknown>;
+  ok(
+    wrongPass.status === 401 && wrongPassJson.error === "Login yoki parol xato",
+    "login: xato parol → «Login yoki parol xato»",
+    wrongPassJson,
+  );
+
   const ok2 = await accountLoginRoute.POST(
     makeReq("/api/pwa/account/login", { login: created.ok ? created.account.login : "", password: created.ok ? created.password : "" }) as never,
   );
@@ -871,15 +885,13 @@ console.log("\n11) Bind oqimi — sessiya va avto-bog'lash");
       }) as never,
     );
     const bindJson = (await bindLoginRes.json()) as Record<string, unknown>;
-    ok(bindJson.needsBind === true, "bind: needsBind qaytadi", bindJson);
-
-    // 🐞 REGRESSIYA: cookie berilmagan bo'lsa keyingi qadam 401 bo'lardi.
-    const setCookie = bindLoginRes.headers.get("set-cookie") ?? "";
-    ok(setCookie.includes(PWA_SESSION_COOKIE), "bind: sessiya cookie BERILADI (Avval kiring bug'i)", setCookie.slice(0, 80));
-
-    // 11.2 Bind endpointi o'sha cookie bilan ishlashi kerak
-    const cookieVal = setCookie.split(`${PWA_SESSION_COOKIE}=`)[1]?.split(";")[0] ?? "";
-    ok(cookieVal.length > 0, "bind: cookie qiymati mavjud");
+    // ⛔ Bog'lash ekrani YO'Q (egasi talabi): to'g'ri login/parol → DARHOL kiradi.
+    ok(
+      bindLoginRes.status === 200 && bindJson.ok === true && Boolean(bindJson.profile),
+      "login: bog'lash ekrani YO'Q — darhol kiradi",
+      bindJson,
+    );
+    ok(bindJson.needsBind !== true, "login: needsBind qaytmaydi", bindJson);
 
     // 11.3 Avto-bog'lash: ega login == eMaktab login va parol bir xil bo'lsa
     emaktab.setBadLogin("boglanmagan.ustoz");
@@ -918,7 +930,7 @@ console.log("\n11) Bind oqimi — sessiya va avto-bog'lash");
         { ...wrongAcc.account, emaktabLogin: null, hasEmaktab: false },
         "butunlay-boshqa-parol1",
       );
-      ok(wrong.kind === "bind", "avto-bog'lash: parol mos kelmasa — bind", wrong);
+      ok(wrong.kind === "ok", "kirish: bog'lanmagan hisob darhol kiradi (bind yo'q)", wrong);
     }
   }
 }
@@ -926,7 +938,7 @@ console.log("\n11) Bind oqimi — sessiya va avto-bog'lash");
 // --- 12) 🔐 2FA ZANJIRI — bot tasdiqlashi va qayta so'ramaslik ---
 console.log("\n12) 2FA zanjiri — bot tasdiqlashi");
 {
-  const { openAccountSessionWithPassword, resumeAfterBotConfirm } = await import("../../src/lib/account-session");
+  const { openAccountSession, openAccountSessionWithPassword, resumeAfterBotConfirm } = await import("../../src/lib/account-session");
 
   // Test hisobi: login ham, parol ham eMaktab bilan bir xil, eMaktab 2FA so'raydi.
   const acc2fa = await userAccountsMod.createAccount({
@@ -954,8 +966,8 @@ console.log("\n12) 2FA zanjiri — bot tasdiqlashi");
     // Stub'da "ustoz2fa" eMaktabda mavjud bo'lmasa → bind bo'lishi tabiiy.
     // Shuning uchun mavjud "ustoz" hisobidan foydalanamiz (quyida).
     ok(
-      step1.kind === "2fa" || step1.kind === "bind",
-      "2fa: 2FA yoki bind (stub'ga bog'liq)",
+      step1.kind === "ok" || step1.kind === "2fa",
+      "kirish: bog'lanmagan hisob darhol kiradi (bind YO'Q)",
       step1,
     );
 
@@ -964,23 +976,38 @@ console.log("\n12) 2FA zanjiri — bot tasdiqlashi");
     ok(noJar.kind === "none", "2fa: jar yo'q → 'none' (oddiy login oqimi)", noJar);
   }
 
-  // 12.3 TO'LIQ ZANJIR: ustoz (mavjud) → 2FA → bot tasdiqlaydi → sessiya
+  // 12.3 TO'LIQ ZANJIR: BOG'LANGAN hisob → 2FA → bot tasdiqlaydi → sessiya
+  // (Bog'lanmagan hisob endi darhol kiradi — bind yo'q.)
   emaktab.setNeeds2fa("ustoz");
-  const z1 = await openAccountSessionWithPassword(
-    {
-      id: 999001,
-      login: "ustoz",
-      fullName: "Ustoz Ustozov",
-      role: "teacher",
-      // 2FA zanjiri TO'LIQ hisob uchun (activationOnly hisob 2FA qilmaydi).
-      activationOnly: false,
-      emaktabLogin: null,
-      hasEmaktab: false,
-      lastLoginAt: null,
-      createdAt: new Date().toISOString(),
-    },
-    "ustoz-pass",
-  );
+  // Hisob logini unikal (avvalgi "ustoz" hisobi bilan to'qnashmasin),
+  // eMaktab logini esa "ustoz" — 2FA shu login bo'yicha so'raladi.
+  const linked = await userAccountsMod.createAccount({
+    fullName: "Zanjir Ustoz",
+    role: "teacher",
+    login: "zanjir.ustoz",
+    password: "zanjir-parol-1",
+    activationOnly: false,
+  });
+  if (linked.ok) {
+    await userAccountsMod.verifyEmaktabAndAttach(linked.account.id, "ustoz", "ustoz-pass");
+  }
+  const z1 = await openAccountSession({
+    ...(linked.ok
+      ? linked.account
+      : ({
+          id: 999001,
+          login: "zanjir.ustoz",
+          fullName: "Zanjir Ustoz",
+          role: "teacher" as const,
+          activationOnly: false,
+          emaktabLogin: "ustoz",
+          hasEmaktab: true,
+          lastLoginAt: null,
+          createdAt: new Date().toISOString(),
+        } as never)),
+    emaktabLogin: "ustoz",
+    hasEmaktab: true,
+  });
   ok(z1.kind === "2fa", "zanjir 1: 2FA so'raladi", z1);
   if (z1.kind === "2fa") {
     ok(Boolean(z1.confirmCookies), "zanjir 1: 2FA jar'i qaytadi (cookie)",

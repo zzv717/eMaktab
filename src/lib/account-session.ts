@@ -2,13 +2,14 @@
 // 🔑 Ega yaratgan hisob uchun sessiya ochish (login route + qayta tekshirish).
 //
 // Tartib:
-//   1) eMaktab hisobi bog'lanmagan bo'lsa → "bind" (odam bir marta kiritadi).
+//   1) Faollashtirish hisobi (owner yaratgan) → DARHOL kiradi (eMaktab umuman so'ralmaydi).
 //   2) Saqlangan sessiya (cookie) ishlasa → DARHOL ochiladi (captcha/2FA yo'q).
 //   3) Aks holda haqiqiy login qilinadi:
 //        ok         → sessiya ochiladi
 //        2fa        → tasdiqlash oynasi (rasmiy bot havolasi bilan)
 //        captcha    → rasmli kod so'raladi
-//        invalid    → eMaktab logini/paroli eskirgan
+//        invalid    → aniq xato («Login yoki parol xato» / egasiga murojaat)
+//   ⛔ «Bog'lash» ekrani YO'Q: bog'lanmagan hisob darhol kiradi.
 // ============================================================================
 
 import { loginEmaktab, resumeAfterConfirm, type EmaktabLoginStatus } from "@/lib/emaktab";
@@ -18,7 +19,6 @@ import { activeAccountByLogin, attachEmaktabCredentials, type PublicAccount } fr
 
 export type OpenSessionResult =
   | { kind: "ok"; profile: PwaProfile }
-  | { kind: "bind" }
   | { kind: "none" }
   | {
       kind: "2fa";
@@ -191,62 +191,32 @@ export async function openAccountSessionWithPassword(
     };
   }
 
-  const row = await activeAccountByLogin(account.login);
-
-  // Allaqachon bog'langan — odatdagi yo'l.
-  if (row?.emaktabLogin && row.emaktabPasswordEnc) {
-    return openAccountSession(account);
-  }
-
-  // Bog'lanmagan: ega bergan login+parolni eMaktabda sinab ko'ramiz.
-  const attempt = await loginEmaktab(account.login, appPassword).catch(() => null);
-
-  if (attempt?.status === "ok") {
-    await attachEmaktabCredentials(account.id, account.login, appPassword).catch(() => false);
-    const profile = fullProfile(account, account.login, attempt.session);
-    await saveAccount(account.login, appPassword, profile, attempt.session.cookies).catch(() => null);
-    return { kind: "ok", profile };
-  }
-
-  if (attempt?.status === "error" && attempt.code === "2fa") {
-    // Parol to'g'ri (2FA faqat to'g'ri paroldan keyin chiqadi) — bog'laymiz.
-    await attachEmaktabCredentials(account.id, account.login, appPassword).catch(() => false);
-    await saveConfirmCookies(account.login, attempt.cookies);
-    // Sessiya qayta ishlatilishi uchun pwa_accounts'ga ham yozamiz.
-    await saveAccount(
-      account.login,
-      appPassword,
-      {
+  // 🛡 Eski hisoblar (activationOnly maydoni qo'shilishidan oldin yaratilgan):
+  // eMaktab hisobi BOG'LANMAGAN bo'lsa — ular ham 2 ta bo'limli oqimga tushadi.
+  // (Aks holda "bog'lash" ekrani chiqib, odam ichkariga kira olmaydi.)
+  const legacyRow = await activeAccountByLogin(account.login);
+  if (!legacyRow?.emaktabLogin || !legacyRow.emaktabPasswordEnc) {
+    return {
+      kind: "ok",
+      profile: {
         login: account.login,
         name: account.fullName || account.login,
         role: account.role,
-        school: "-",
-        group: "-",
+        school: "—",
+        group: "—",
         accountId: account.id,
         accountLogin: account.login,
-        activationOnly: account.activationOnly,
-        scope: "bind",
+        activationOnly: true,
+        scope: "full",
       },
-      attempt.cookies,
-    ).catch(() => null);
-    return {
-      kind: "2fa",
-      botUrl: attempt.botUrl ?? "https://t.me/emaktab_auth_bot",
-      message: attempt.message,
-      confirmCookies: attempt.cookies,
     };
   }
 
-  if (attempt?.status === "captcha_required") {
-    return {
-      kind: "captcha",
-      captchaUrl: attempt.captchaUrl,
-      message: attempt.message || "eMaktab rasmli kod (captcha) so'ramoqda",
-    };
-  }
-
-  // Parol eMaktabga to'g'ri kelmadi → bir marta bog'lashni so'raymiz.
-  return { kind: "bind" };
+  // 🔗 Bog'langan hisob — odatdagi yo'l (cookie → login → 2FA/captcha).
+  // ⛔ Bog'lanmagan hisobda «bog'lash» ekrani YO'Q (egasi talabi) — yuqorida
+  // darhol kiritiladi. eMaktabga ulash faqat 2-bo'lim panelida (o'quvchi/
+  // ota-ona login-parolini qo'shganda) kerak.
+  return openAccountSession(account);
 }
 
 /**
@@ -255,7 +225,11 @@ export async function openAccountSessionWithPassword(
  */
 export async function openAccountSession(account: PublicAccount): Promise<OpenSessionResult> {
   const row = await activeAccountByLogin(account.login);
-  if (!row?.emaktabLogin || !row.emaktabPasswordEnc) return { kind: "bind" };
+  if (!row?.emaktabLogin || !row.emaktabPasswordEnc) {
+    // Faollashtirish hisobida eMaktab hisobi kerak emas — yuqorida ushlangan.
+    // Boshqa hisobda esa bog'lash ekrani ko'rsatilmaydi.
+    return { kind: "invalid", message: "Bu hisobga eMaktab ulashmagan — egasiga murojaat qiling" };
+  }
 
   let emailLogin = row.emaktabLogin;
   let emailPassword = "";
