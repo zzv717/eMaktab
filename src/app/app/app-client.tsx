@@ -109,13 +109,17 @@ export default function AppClient() {
     if (me.authed && me.profile) {
       setProfile(me.profile);
       setHasPasskey(Boolean(me.hasPasskey));
+      // 🎯 Faollashtirish hisobi — bog'lash ekrani UMUMAN yo'q.
+      if (me.profile.activationOnly) {
+        setScreen("home");
+        setView("activate");
+        return;
+      }
       if (me.profile.scope === "bind") {
-        // "Keyinroq" bilan o'tib ketilgan bo'lsa — qayta majburlash yo'q.
-        // (Sinf ro'yxati kerak bo'lganda o'zi bog'lashni so'raydi.)
         const skipped = localStorage.getItem("pwa_bind_skipped") === "1";
         setBindProblem("");
         setScreen(skipped ? "home" : "bind");
-        if (skipped) setView(me.profile.activationOnly ? "activate" : "home");
+        if (skipped) setView("home");
         return;
       }
       setScreen("home");

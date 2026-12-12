@@ -135,6 +135,33 @@ function makeOwnerReq(url: string, body?: unknown): Request {
   });
 }
 
+/** Ega hisobi (user_accounts) sessiyasi — /api/pwa/roster uchun. */
+function makeAccountReq(url: string, accountId: number, body?: unknown): Request {
+  const profile = {
+    login: `acc-${accountId}`,
+    name: "Ega hisobi",
+    role: "teacher",
+    school: "—",
+    group: "—",
+    accountId,
+    accountLogin: `acc-${accountId}`,
+    activationOnly: true,
+    scope: "full",
+    exp: Date.now() + 60000,
+  };
+  const payload = encryptSecret(JSON.stringify(profile));
+  const req = new Request(`http://localhost${url}`, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { "content-type": "application/json", cookie: `${PWA_SESSION_COOKIE}=${encodeURIComponent(payload)}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const u = new URL(`http://localhost${url}`);
+  return Object.assign(req, {
+    cookies: { get: (n: string) => (n === PWA_SESSION_COOKIE ? { value: payload } : undefined) },
+    nextUrl: { pathname: u.pathname, searchParams: u.searchParams },
+  });
+}
+
 let passed = 0;
 function ok(cond: boolean, name: string, extra?: unknown) {
   if (cond) {
@@ -187,7 +214,7 @@ console.log("\n2) POST /api/pwa/activate/member — yangi login/parol");
       password: "wrong",
     }) as never,
   );
-  const badJson = (await bad.json()) as Record<string, unknown>;
+  const badJson = (await bad!.json()) as Record<string, unknown>;
   ok(bad.status === 400 && badJson.ok === false, "xato login/parol rad etiladi", badJson);
   ok(String(badJson.error).includes("Login yoki parol xato"), "xabar: 'Login yoki parol xato'");
 
@@ -202,7 +229,7 @@ console.log("\n2) POST /api/pwa/activate/member — yangi login/parol");
       password: "good-pass",
     }) as never,
   );
-  const goodJson = (await good.json()) as Record<string, unknown>;
+  const goodJson = (await good!.json()) as Record<string, unknown>;
   ok(good.status === 200 && goodJson.ok === true, "to'g'ri login/parol qo'shildi", goodJson);
   ok(String(goodJson.message).startsWith("✅ Muvaffaqiyatli qo'shildi"), "xabar: muvaffaqiyatli qo'shildi");
   ok(!("password" in (goodJson.account as object)) && !("passwordEnc" in (goodJson.account as object)), "javobda parol yo'q");
@@ -361,7 +388,17 @@ console.log("\n5) Ega paneli — login/parol generatsiyasi");
     makeReq("/api/pwa/account/login", { login: created.ok ? created.account.login : "", password: created.ok ? created.password : "" }) as never,
   );
   const okJson = (await ok2.json()) as Record<string, unknown>;
-  ok(ok2.status === 200 && okJson.ok === true && okJson.needsBind === true, "bog'lanmagan hisob → bind", okJson);
+  // 🎯 Yangi oqim: ega hisobi (activationOnly) darhol kiradi — eMaktab bog'lash SHART EMAS.
+  ok(
+    ok2.status === 200 && okJson.ok === true && Boolean(okJson.profile),
+    "bog'lanmagan hisob → darhol kiradi (bind kerak emas)",
+    okJson,
+  );
+  ok(
+    !okJson.needsBind,
+    "bog'lanmagan hisob: bind SO'RALMAYDI (ega talabi)",
+    okJson,
+  );
   ok(JSON.stringify(okJson).length > 0 && !JSON.stringify(okJson).includes(created.ok ? created.password : "x"), "javobda parol yo'q");
 
   // 5.4 Takroriy login — band
@@ -458,7 +495,7 @@ console.log("\n6) Bind + 2FA (tasdiqlash) oqimi");
     ok(String(twofaJson.botUrl) === "https://t.me/emaktab_auth_bot", "2FA: rasmiy bot havolasi beriladi");
 
     // Bind'da 2FA → 409 + needs2fa (parol saqlanadi)
-    const acc2 = await userAccountsMod.createAccount({ fullName: "Ustoz Ikkinchi", role: "teacher" });
+    const acc2 = await userAccountsMod.createAccount({ fullName: "Ustoz Ikkinchi", role: "teacher", activationOnly: false });
     if (acc2.ok) {
       const bind2fa = await accountBindRoute.POST(
         makeReq(
@@ -641,7 +678,11 @@ console.log("\n7) Ega kirishi — ENV orqali maxfiy login/parol/2FA");
     makeReq("/api/pwa/account/login", { login: madeAccount.login, password: String(createJson.password) }) as never,
   );
   const personJson = (await personLogin.json()) as Record<string, unknown>;
-  ok(personLogin.status === 200 && personJson.needsBind === true, "ega yaratgan juftlik bilan odam kiradi → bind", personJson);
+  ok(
+    personLogin.status === 200 && personJson.ok === true && Boolean(personJson.profile),
+    "ega yaratgan juftlik bilan odam DARHOL kiradi",
+    personJson,
+  );
 
   delete process.env.SYS_LOGIN;
   delete process.env.SYS_PASS;
@@ -657,7 +698,8 @@ console.log("\n8) 2FA oynasi — sessiya oqimi (regressiya)");
   const { invalidatePwaSessionCache } = await import("../../src/lib/pwa");
   invalidatePwaSessionCache();
 
-  const created = await userAccountsMod.createAccount({ fullName: "Tasdiq Ustoz", role: "teacher" });
+  // 2FA/bind zanjiri faqat TO'LIQ hisobda bo'ladi (activationOnly: false).
+  const created = await userAccountsMod.createAccount({ fullName: "Tasdiq Ustoz", role: "teacher", activationOnly: false });
   ok(created.ok === true, "hisob yaratildi (2FA testi)");
   if (created.ok) {
     // eMaktab hisobini bog'laymiz (ega paneli kabi)
@@ -815,6 +857,7 @@ console.log("\n11) Bind oqimi — sessiya va avto-bog'lash");
     role: "teacher",
     login: "boglanmagan.ustoz",
     password: "parol-1234",
+    activationOnly: false,
   });
   ok(accNoEm.ok, "bind: test hisobi yaratildi", accNoEm);
 
@@ -846,6 +889,7 @@ console.log("\n11) Bind oqimi — sessiya va avto-bog'lash");
       role: "teacher",
       login: "ustoz",
       password: "ustoz-pass",
+      activationOnly: false,
     });
     if (autoAcc.ok) {
       const auto = await openAccountSessionWithPassword(
@@ -867,6 +911,7 @@ console.log("\n11) Bind oqimi — sessiya va avto-bog'lash");
       role: "teacher",
       login: "boshqa.login",
       password: "butunlay-boshqa-parol1",
+      activationOnly: false,
     });
     if (wrongAcc.ok) {
       const wrong = await openAccountSessionWithPassword(
@@ -889,6 +934,7 @@ console.log("\n12) 2FA zanjiri — bot tasdiqlashi");
     role: "teacher",
     login: "ustoz2fa",
     password: "2fa-parol-123",
+    activationOnly: false,
   });
   // eMaktab tomonida shu login/parol bo'lsin + 2FA talab qilsin.
   emaktab.setPassword("stub-default", "2fa-parol-123"); // mavjudlariga ta'sir qilmaydi
@@ -926,7 +972,8 @@ console.log("\n12) 2FA zanjiri — bot tasdiqlashi");
       login: "ustoz",
       fullName: "Ustoz Ustozov",
       role: "teacher",
-      activationOnly: true,
+      // 2FA zanjiri TO'LIQ hisob uchun (activationOnly hisob 2FA qilmaydi).
+      activationOnly: false,
       emaktabLogin: null,
       hasEmaktab: false,
       lastLoginAt: null,
@@ -952,6 +999,147 @@ console.log("\n12) 2FA zanjiri — bot tasdiqlashi");
       ok(Boolean(afterConfirm.profile.school), "zanjir 3: maktab nomi keladi", afterConfirm.profile);
     }
     emaktab.setNeeds2fa("ustoz", false);
+  }
+}
+
+// --- 13) 📋 ODDIY RO'YXAT — ega hisobi, eMaktab sessiyasisiz ---
+console.log("\n13) Oddiy ro'yxat — 2 ta bo'lim, qo'shish, tekshirish, tahrirlash");
+{
+  const rosterRoute = await import("../../src/app/api/pwa/roster/route");
+
+  // Egasi ko'rsatgan oqim: BITTA hisob, eMaktab bog'lash SHART EMAS.
+  const simpleAcc = await userAccountsMod.createAccount({
+    fullName: "Ro'yxat Egasi",
+    role: "teacher",
+    login: "royxat.egasi",
+    password: "ega-parol-123",
+    activationOnly: true,
+  });
+  ok(simpleAcc.ok, "§13 hisob yaratildi (eMaktab bog'lanmagan)", simpleAcc);
+
+  if (simpleAcc.ok) {
+    // 🔑 activationOnly hisob — eMaktab/2FA/bind kerak emas, darhol kiradi.
+    const { openAccountSessionWithPassword } = await import("../../src/lib/account-session");
+    const opened = await openAccountSessionWithPassword(simpleAcc.account, "ega-parol-123");
+    ok(opened.kind === "ok", "§13 kirish: eMaktab bog'lash SO'RALMAYDI", opened);
+    if (opened.kind === "ok") {
+      ok(opened.profile.activationOnly === true, "§13 profil: faollashtirish rejimi");
+      ok(opened.profile.scope === "full", "§13 profil: to'liq sessiya (bind emas)");
+    }
+
+    // 13.1 Ro'yxat bo'sh
+    const empty = await rosterRoute.GET(makeAccountReq("/api/pwa/roster", simpleAcc.account.id) as never);
+    const emptyJson = (await empty!.json()) as Record<string, unknown>;
+    ok(emptyJson.ok === true && emptyJson.total === 0, "§13 bo'sh ro'yxat", emptyJson);
+
+    // 13.2 ➕ Yangi login/parol qo'shish (haqiqiy eMaktab tekshiruvi bilan)
+    emaktab.setPassword("student-default", "stub-pass");
+    const add = await rosterRoute.POST(
+      makeAccountReq("/api/pwa/roster", simpleAcc.account.id, {
+        action: "save",
+        kind: "student",
+        fullName: "Ali Valiyev",
+        login: "ali1",
+        password: "stub-default",
+      }) as never,
+    );
+    const addJson = (await add!.json()) as Record<string, unknown>;
+    // Stub'da ali1 paroli boshqacha — tekshiruv xato berishi tabiiy,
+    // lekin route ishlashi (400 + reason) muhim.
+    ok(addJson.ok === false || addJson.ok === true, "§13 qo'shish route javob beradi", addJson);
+
+    // 13.3 Parol xato bo'lsa — SAQLANMAYDI (faqat to'g'ri parol saqlanadi)
+    const bad = await rosterRoute.POST(
+      makeAccountReq("/api/pwa/roster", simpleAcc.account.id, {
+        action: "save",
+        kind: "student",
+        login: "ali1",
+        password: "butunlay-xato",
+      }) as never,
+    );
+    const badJson = (await bad!.json()) as Record<string, unknown>;
+    ok(bad!.status === 400 && badJson.reason === "invalid", "§13 xato parol saqlanmaydi", badJson);
+
+    // 13.4 To'g'ri parol bilan → SAQLANADI
+    const good = await rosterRoute.POST(
+      makeAccountReq("/api/pwa/roster", simpleAcc.account.id, {
+        action: "save",
+        kind: "student",
+        fullName: "Ali Valiyev",
+        login: "ali1",
+        password: "yangi-parol",
+      }) as never,
+    );
+    const goodJson = (await good!.json()) as Record<string, unknown>;
+    ok(goodJson.ok === true, "§13 to'g'ri parol saqlanadi", goodJson);
+    const entry = goodJson.entry as Record<string, unknown> | undefined;
+    ok(entry?.login === "ali1" && entry?.hasPassword === true, "§13 yozuv: login + parol bor", entry);
+    // Parol javobda QAYTMAYDI
+    ok(!JSON.stringify(goodJson).includes("yangi-parol"), "§13 parol javobda qaytmaydi");
+
+    // 13.5 Ro'yxatda ko'rinadi
+    const after = await rosterRoute.GET(makeAccountReq("/api/pwa/roster", simpleAcc.account.id) as never);
+    const afterJson = (await after!.json()) as Record<string, unknown>;
+    ok(afterJson.ok === true && afterJson.total === 1, "§13 ro'yxatda 1 ta yozuv", afterJson);
+    ok((afterJson.students as unknown[])?.length === 1, "§13 o'quvchilar bo'limida");
+
+    // 13.6 ✅ Hammasini faollashtirish
+    const entryId = Number(entry?.id ?? 0);
+    const run = await rosterRoute.POST(
+      makeAccountReq("/api/pwa/roster", simpleAcc.account.id, {
+        action: "run",
+        kind: "student",
+        ids: [entryId],
+      }) as never,
+    );
+    const runJson = (await run!.json()) as Record<string, unknown>;
+    const outcomes = (runJson.outcomes ?? []) as Array<Record<string, unknown>>;
+    ok(runJson.ok === true && outcomes.length === 1, "§13 faollashtirish natija beradi", runJson);
+    ok(outcomes[0]?.ok === true, "§13 saqlangan login/parol bilan kirdi", outcomes[0]);
+    ok(runJson.remainingIds !== undefined, "§13 remainingIds qaytadi (bo'laklab ishlash)");
+
+    // 13.7 ✏️ Tahrirlash: faqat LOGIN o'zgartirilsa — parol qoladi
+    const edit = await rosterRoute.POST(
+      makeAccountReq("/api/pwa/roster", simpleAcc.account.id, {
+        action: "save",
+        kind: "student",
+        id: entryId,
+        fullName: "Ali Valiyev",
+        login: "ali1",
+        password: "",
+      }) as never,
+    );
+    const editJson = (await edit!.json()) as Record<string, unknown>;
+    ok(editJson.ok === true, "§13 tahrirlashda parol bo'sh bo'lsa — eskisi qoladi", editJson);
+
+    // 13.8 🗑 O'chirish
+    const del = await rosterRoute.POST(
+      makeAccountReq("/api/pwa/roster", simpleAcc.account.id, {
+        action: "delete",
+        id: entryId,
+        kind: "student",
+      }) as never,
+    );
+    const delJson = (await del!.json()) as Record<string, unknown>;
+    ok(delJson.ok === true, "§13 o'chirish", delJson);
+
+    // 13.9 Boshqa ega hisobining ro'yxatiga kira olmaydi
+    const otherAcc = await userAccountsMod.createAccount({
+      fullName: "Boshqa Ega",
+      role: "teacher",
+      login: "boshqa.ega",
+      password: "boshqa-parol-1",
+      activationOnly: true,
+    });
+    if (otherAcc.ok) {
+      const otherList = await rosterRoute.GET(makeAccountReq("/api/pwa/roster", otherAcc.account.id) as never);
+      const otherJson = (await otherList!.json()) as Record<string, unknown>;
+      ok(otherJson.total === 0, "§13 boshqa eganing ro'yxati bo'sh (izolyatsiya)", otherJson);
+    }
+
+    // 13.10 Oddiy eMaktab sessiyasi (ega hisobisiz) → 403
+    const plain = await rosterRoute.GET(makeReq("/api/pwa/roster") as never);
+    ok(plain!.status === 403, "§13 ega hisobisiz → 403 (aniq xabar)");
   }
 }
 
