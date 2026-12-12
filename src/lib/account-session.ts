@@ -163,6 +163,34 @@ export async function openAccountSessionWithPassword(
   account: PublicAccount,
   appPassword: string,
 ): Promise<OpenSessionResult> {
+  // 🎯 Faollashtirish hisobi (o'quvchi/ota-ona ro'yxatini yuritadigan):
+  // eMaktab hisobini bog'lash SHART EMAS va 2FA ham kerak emas — bu hisob
+  // ega bergan login/parol bilan ishlaydi, ro'yxat butunlay o'zimizning.
+  // ⚠️ account.activationOnly — PublicAccount'da boolean (true = faollashtirish rejimi).
+  // Lekin xom UserAccount'dan kelganda satr bo'lishi mumkin ("yes"/"no") —
+  // shuning uchun aniq boolean'ga keltiramiz.
+  const isActivationAccount =
+    account.activationOnly === true ||
+    (account.activationOnly as unknown) === "yes" ||
+    (account.activationOnly as unknown) === "1";
+
+  if (isActivationAccount) {
+    return {
+      kind: "ok",
+      profile: {
+        login: account.login,
+        name: account.fullName || account.login,
+        role: account.role,
+        school: "—",
+        group: "—",
+        accountId: account.id,
+        accountLogin: account.login,
+        activationOnly: true,
+        scope: "full",
+      },
+    };
+  }
+
   const row = await activeAccountByLogin(account.login);
 
   // Allaqachon bog'langan — odatdagi yo'l.

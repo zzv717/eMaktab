@@ -211,8 +211,17 @@ function normalizeValues(table: unknown, values: Row): Row {
  * drizzle `.select({ colName: table.col })` / `.returning({ id: table.id })` —
  * natija kalitlari camelCase bo'lib qaytadi. Bo'sh selekt (`select()`) — butun qator.
  */
+function toCamel(row: Row): Row {
+  const out: Row = {};
+  for (const [k, v] of Object.entries(row)) {
+    out[k.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())] = v;
+  }
+  return out;
+}
+
 function project(rows: Row[], fields?: Record<string, unknown>): Row[] {
-  if (!fields) return rows;
+  // Drizzle natijani camelCase kalitlar bilan qaytaradi — stub ham shunday.
+  if (!fields) return rows.map(toCamel);
   const pairs = Object.entries(fields)
     .map(([k, col]) => [k, colName(col)] as const)
     .filter((p): p is readonly [string, string] => Boolean(p[1]));
@@ -235,8 +244,7 @@ function selectBuilder(table: unknown, fields?: Record<string, unknown>) {
     if (typeof state.limit === "number") rows = rows.slice(0, state.limit);
     // Fields berilgan bo'lsa — drizzle camelCase kalitlar bilan qaytaradi;
     // berilmagan bo'lsa — butun qator (ham snake_case, ham camelCase kalitlar bilan).
-    if (fields) return project(rows, fields);
-    return camelCaseRows(table, rows);
+    return project(rows, fields);
   };
   const builder = {
     from() {

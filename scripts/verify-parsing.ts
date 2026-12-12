@@ -1411,11 +1411,15 @@ check("looksLikeName: ko'rish rad", !looksLikeName("Ko'rish"), true);
     panelSrc.includes("O'quvchilarni faollashtirish") && panelSrc.includes("Ota-onalarni faollashtirish"),
   );
   check(
-    "UI: 'Yangi login/parol qo'shish' va 'Barchasini faollashtirish'",
-    panelSrc.includes("Yangi login/parol qo'shish") && panelSrc.includes("Barchasini faollashtirish"),
+    "UI: «Yangi login/parol qo'shish» va «Hammasini faollashtirish»",
+    panelSrc.replace(/&apos;/g, "'").includes("Yangi login/parol qo'shish") &&
+      panelSrc.includes("Hammasini faollashtirish"),
   );
-  check("UI: parol yashirin (niqob) va tahrirlash tugmasi", panelSrc.includes("PASSWORD_MASK") && panelSrc.includes("✏️ Login/parolni tahrirlash"));
-  check("UI: xato sababi ustiga bosiladi (akkordeon)", panelSrc.includes("setOpenId"));
+  check(
+    "UI: parol kiritish maydoni va tahrirlash tugmasi",
+    panelSrc.includes('type={show ? "text" : "password"}') && panelSrc.includes("✏️ Tahrirlash"),
+  );
+  check("UI: kirmaganlar ro'yxati sabab bilan", panelSrc.includes("Kirmaganlar") && panelSrc.includes("reasonLabel"));
 }
 
 // 🤖 Bot: sinf kabinetidagi "Yangi login/parol qo'shish" oqimi
@@ -1613,8 +1617,9 @@ console.log("\n12) Ega hisoblari: login/parol generatsiyasi va 2FA oqimi");
   check("pwa-activation: botUrl natijaga qo'shiladi", paSrc.includes("botUrl ? { botUrl } : {}"));
   const panelSrc = readFileSync("src/app/app/ActivationPanel.tsx", "utf8");
   check(
-    "panel: 2FA uchun 'Botga o'tish' tugmasi",
-    panelSrc.includes('o.reason === "2fa"') && panelSrc.includes("emaktab_auth_bot"),
+    "2fa: bot havolasi account-session va app-client'da (yangi panel 2FA qilmaydi)",
+    readFileSync("src/lib/account-session.ts", "utf8").includes("emaktab_auth_bot") &&
+      readFileSync("src/app/app/app-client.tsx", "utf8").includes("openTelegramBot(pending2fa.botUrl)"),
   );
 
   // 12.14 Ma'lumot route'lari bind sessiyasini to'sadi
@@ -1660,7 +1665,10 @@ console.log("\n13) Telegram havolasi va baza xatosi");
   check("UI: zaxira havola ham ko'rsatiladi", appSrc.includes("{pending2fa.botUrl}"));
   check("UI: bo'sh tabda ochish (target=_blank) tugmada EMAS", !appSrc.includes('href={pending2fa.botUrl}\n              target="_blank"'));
   const panelSrc = readFileSync("src/app/app/ActivationPanel.tsx", "utf8");
-  check("panel: 2FA tugmasi openTelegramBot chaqiradi", panelSrc.includes("openTelegramBot(o.botUrl)"));
+  check(
+    "panel: oddiy ro'yxat paneli (egeniki) 2FA/bind talab qilmaydi",
+    !panelSrc.includes("classId") && !panelSrc.includes("roster?.classId"),
+  );
 
   // 13.4 Baza xatosi → aniq xabar (500 emas)
   const uaSrc = readFileSync("src/lib/user-accounts.ts", "utf8");
@@ -1788,6 +1796,42 @@ console.log("\n17) Health — sxema holati");
     !hSrc.includes("SYS_PASS") && !hSrc.includes("DATABASE_URL") && !hSrc.includes("password"),
   );
   check("health: asosiy sog'liq saqlanadi (ok/db)", hSrc.includes('db: "ok"'));
+}
+
+
+// ---------------------------------------------------------------------------
+// 18) 📋 ODDIY RO'YXAT — ega hisobi, eMaktab sessiyasisiz (egasi talabi)
+// ---------------------------------------------------------------------------
+console.log("\n18) Oddiy ro'yxat oqimi");
+{
+  const rosterSrc = readFileSync("src/lib/account-roster.ts", "utf8");
+  check("roster: ega hisobi kaliti (@id:N)", rosterSrc.includes("ownerKey") && rosterSrc.includes("`@id:${accountId}`"));
+  check("roster: eMaktab o'qituvchi sessiyasi TALAB QILINMAYDI", !rosterSrc.includes("withEmaktabSession"));
+  check("roster: yangi qo'shish (saveEntry)", rosterSrc.includes("export async function saveEntry"));
+  check("roster: tahrirlashda eski parol qoladi", rosterSrc.includes("Yangi login yoki parol") || rosterSrc.includes("eski parol"));
+  check("roster: barchasini tekshirish (runEntries)", rosterSrc.includes("export async function runEntries"));
+  check("roster: bo'laklab ishlaydi (deadline)", rosterSrc.includes("DEADLINE_MS") && rosterSrc.includes("remainingIds"));
+  check("roster: parol hech qachon qaytmaydi", !rosterSrc.includes("password: password") && rosterSrc.includes("emaktabPasswordEnc"));
+
+  const routeSrc = readFileSync("src/app/api/pwa/roster/route.ts", "utf8");
+  check("route: ega sessiyasi talab qilinadi", routeSrc.includes("session.accountId") && routeSrc.includes("status: 403"));
+  check("route: 4 amal (save/delete/run/GET)", routeSrc.includes('"delete"') && routeSrc.includes('"run"') && routeSrc.includes("export async function GET"));
+  check("route: parol javobda qaytmaydi", !routeSrc.includes("password: "));
+
+  // 🎯 Eng muhim: faollashtirish hisobi uchun bind/2FA KERAK EMAS.
+  const asSrc = readFileSync("src/lib/account-session.ts", "utf8");
+  check(
+    "kirish: activationOnly hisob eMaktab bog'lashni SO'RAMAYDI",
+    asSrc.includes("isActivationAccount") && asSrc.includes('scope: "full"'),
+  );
+  check("kirish: activationOnly satr/boolean ikkalasi qabul qilinadi", asSrc.includes('=== "yes"'));
+
+  const appSrc = readFileSync("src/app/app/app-client.tsx", "utf8");
+  check(
+    "UI: faollashtirish hisobi darhol ro'yxatga (bind ekranisiz)",
+    /me\.profile\.activationOnly[\s\S]{0,120}setView\("activate"\)/.test(appSrc),
+  );
+  check("UI: panelda 2 ta bo'lim (o'quvchi + ota-ona)", readFileSync("src/app/app/ActivationPanel.tsx", "utf8").includes('["student", "parent"]'));
 }
 
 console.log(`\nNatija: ${passed} o'tdi, ${failed} yiqildi`);
