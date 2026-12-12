@@ -62,6 +62,12 @@ export type EmaktabLoginStatus =
        */
       code?: "2fa";
       botUrl?: string;
+      /**
+       * 2FA sahifasiga yetib kelgan cookie'lar. Bot tasdiqlagandan keyin
+       * shu cookie'lar bilan `sessionFromCookies` chaqirilsa, eMaktab
+       * hisobni YANGIDAN tasdiqlash so'ramaydi (bir marta tasdiqlangan).
+       */
+      cookies?: Record<string, string>;
     };
 
 /** Login formasi holati — captcha yechilguncha saqlanadi. */
@@ -427,7 +433,16 @@ type LoginAttempt =
   | { status: "ok"; cookies: Record<string, string>; finalUrl?: string; markers?: string }
   | { status: "captcha"; form: LoginFormState }
   | { status: "invalid_credentials"; message: string }
-  | { status: "error"; message: string; code?: "2fa"; botUrl?: string; markers?: string; body?: string };
+  | {
+      status: "error";
+      message: string;
+      code?: "2fa";
+      botUrl?: string;
+      /** 2FA holatida jar — bot tasdiqlagach sessiya shu bilan tiklanadi. */
+      cookies?: Record<string, string>;
+      markers?: string;
+      body?: string;
+    };
 
 function formStateFrom(page: FollowedResponse, jar: Record<string, string>): LoginFormState {
   const action = formAction(page.body);
@@ -628,6 +643,9 @@ function classifyPostResponse(
       status: "error",
       code: "2fa",
       botUrl: EMAKTB_CONFIRM_BOT_URL,
+      // 🍪 Cookie'lar muhim: bot tasdiqlagach AYNAN shu jar bilan sessiya
+      // ochiladi — eMaktab "yangi qurilma" deb qayta so'ramaydi.
+      cookies: form.cookies,
       message:
         "eMaktab hisobingizni tasdiqlashni so'ramoqda. " +
         `Rasmiy bot ${EMAKTB_CONFIRM_BOT_NAME} orqali telefon raqamingiz bilan tasdiqlang — ` +
@@ -726,7 +744,13 @@ async function toLoginStatus(
     };
   }
   if (attempt.status === "error" && attempt.code === "2fa") {
-    return { status: "error", code: "2fa", botUrl: attempt.botUrl ?? EMAKTB_CONFIRM_BOT_URL, message: attempt.message };
+    return {
+      status: "error",
+      code: "2fa",
+      botUrl: attempt.botUrl ?? EMAKTB_CONFIRM_BOT_URL,
+      cookies: attempt.cookies,
+      message: attempt.message,
+    };
   }
   if (attempt.status === "error") return { status: "error", message: attempt.message };
   if (attempt.status === "invalid_credentials") return attempt;
@@ -3689,4 +3713,75 @@ export async function fetchClassMembers(
     credentials,
     activationLinks: [...new Set(activationLinks)],
   };
+}
+
+// ---------------------------------------------------------------------------
+// 🔐 2FA (tasdiqlash) dan keyin sessiyani tiklash
+// ---------------------------------------------------------------------------
+
+/**
+ * Bot (@emaktab_auth_bot) tasdiqlagach sessiyani TIKLASH.
+ *
+ * Nega kerak: eMaktab __2FA__ sahifasini ko'rsatganda cookie jar'da "yarim
+ * tasdiqlangan" holat saqlanadi. Odam botda telefon raqamini tasdiqlagach
+ * AYNAN shu jar bilan login sahifasiga qaytsak, eMaktab endi 2FA so'ramaydi —
+ * bir marta tasdiqlangan qurilma sifatida kiradi.
+ *
+ * Bu "qayta tasdiqlash so'ramasin" talabining markaziy qismi.
+ *
+ * @param cookies 2FA javobi bilan kelgan cookie'lar (`loginEmaktab` → `cookies`)
+ * @param login   eMaktab logini
+ */
+export async function resumeAfterConfirm(
+  cookies: Record<string, string>,
+  login: string,
+): Promise<EmaktabLoginStatus> {
+  if (!cookies || Object.keys(cookies).length === 0) {
+    return { status: "error", message: "Tasdiqlash sessiyasi yo'q — qaytadan kiring." };
+  }
+  const jar: Record<string, string> = { ...cookies };
+  try {
+    // Login sahifasini ochamiz — tasdiqlangan qurilma uchun eMaktab avtomatik
+    // kiradi (redirect → asosiy sahifa) yoki forma qaytaradi.
+    let page = await fetchFollowing(
+      LOGIN_BASE,
+      { headers: { Referer: LOGIN_BASE, "User-Agent": LOGIN_USER_AGENT } },
+      jar,
+    );
+
+    // Ba'zi holatlarda /login to'g'ridan-to'g'ri sessiya beradi.
+    const authCookie = Boolean(jar["UZDnevnikAuth_a"] ?? jar["UZDnevnikAuth_s"] ?? jar["UZDnevnikAuth_l"]);
+    if (!authCookie && hasLoginForm(page.body)) {
+      page = await fetchFollowing(
+        LOGIN_URL,
+        { headers: { Referer: LOGIN_URL, "User-Agent": LOGIN_USER_AGENT } },
+        jar,
+      );
+    }
+
+    const nowAuth = Boolean(jar["UZDnevnikAuth_a"] ?? jar["UZDnevnikAuth_s"] ?? jar["UZDnevnikAuth_l"]);
+    if (nowAuth && !hasLoginForm(page.body)) {
+      const session = await buildSession(jar, login, { finalUrl: page.finalUrl, markers: bodyMarkers(page.body) });
+      return { status: "ok", session };
+    }
+
+    // Hali 2FA sahifasi → bot tasdiqlashni hali qabul qilmagan.
+    if (/__2FA__/.test(page.body) && !nowAuth) {
+      return {
+        status: "error",
+        code: "2fa",
+        botUrl: EMAKTB_CONFIRM_BOT_URL,
+        cookies: jar,
+        message:
+          "Bot hali tasdiqlashni qabul qilmagan. Telegramda @emaktab_auth_bot ga kirib " +
+          "telefon raqamingizni tasdiqlang — so'ng «🔄 Tasdiqladim» ni bosing.",
+      };
+    }
+    return { status: "error", message: "Tasdiqlashdan keyin ham eMaktabga kirib bo'lmadi — qaytadan urinib ko'ring." };
+  } catch (error) {
+    return {
+      status: "error",
+      message: `Tasdiqlashdan keyin ulanish xatosi: ${(error instanceof Error ? error.message : String(error)).slice(0, 120)}`,
+    };
+  }
 }

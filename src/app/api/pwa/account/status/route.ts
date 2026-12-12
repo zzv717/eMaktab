@@ -16,7 +16,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { issueSessionCookie, readSession, getAccount, type PwaProfile } from "@/lib/pwa";
 import { activeAccountById } from "@/lib/user-accounts";
-import { openAccountSession } from "@/lib/account-session";
+import { openAccountSession, resumeAfterBotConfirm } from "@/lib/account-session";
 import { decryptSecret } from "@/lib/crypto";
 import { loginEmaktab } from "@/lib/emaktab";
 
@@ -31,6 +31,37 @@ export async function GET(req: NextRequest) {
   if (session.accountId) {
     const account = await activeAccountById(session.accountId);
     if (!account) return NextResponse.json({ ok: false, error: "Hisob faol emas" }, { status: 403 });
+
+    // 🔐 2FA kutish oynasi (scope="bind").
+    // MUHIM: bu yerda to'liq parol bilan login QILMAYMIZ — 8 soniyada bir marta
+    // parol yuborilsa eMaktab captcha so'raydi (va odam tiqilib qoladi).
+    // Faqat 2FA jar'i bilan "bot tasdiqladimi?" tekshiriladi.
+    if (session.scope === "bind" && account.emaktabLogin && account.emaktabPasswordEnc) {
+      const confirmed = await resumeAfterBotConfirm(
+        account.emaktabLogin,
+        decryptSecret(account.emaktabPasswordEnc),
+      ).catch(() => null);
+
+      if (confirmed?.kind === "ok") {
+        const res = NextResponse.json({
+          ok: true,
+          state: "ok",
+          profile: { ...confirmed.profile, accountId: account.id, accountLogin: account.login },
+          confirmed: true,
+        });
+        issueSessionCookie(res, { ...confirmed.profile, accountId: account.id, accountLogin: account.login });
+        return res;
+      }
+      if (confirmed?.kind === "2fa") {
+        return NextResponse.json({
+          ok: true,
+          state: "pending",
+          botUrl: confirmed.botUrl,
+          message: confirmed.message,
+        });
+      }
+      // "none" — jar yo'q, quyidagi oddiy yo'lga o'tamiz.
+    }
 
     const opened = await openAccountSession({
       id: account.id,
@@ -53,7 +84,25 @@ export async function GET(req: NextRequest) {
       return res;
     }
     if (opened.kind === "2fa") {
-      return NextResponse.json({ ok: true, state: "pending", botUrl: opened.botUrl, message: opened.message });
+      // 🔐 Bot tasdiqlagan bo'lishi mumkin: 2FA jar'i bilan sessiyani tiklab
+      // ko'ramiz. Tasdiqlangan bo'lsa eMaktab DARHOL kiradi (qayta so'ramaydi).
+      const confirmed = await resumeAfterBotConfirm(
+        account.emaktabLogin ?? "",
+        account.emaktabPasswordEnc ? decryptSecret(account.emaktabPasswordEnc) : "",
+      ).catch(() => null);
+      if (confirmed?.kind === "ok") {
+        const res = NextResponse.json({ ok: true, state: "ok", profile: confirmed.profile, confirmed: true });
+        issueSessionCookie(res, confirmed.profile);
+        return res;
+      }
+      // Tasdiqlanmagan — «pending» holatida qolamiz (yoki yangi xabar).
+      const pendingMsg =
+        confirmed?.kind === "2fa"
+          ? confirmed.message
+          : confirmed?.kind === "none"
+            ? opened.message
+            : opened.message;
+      return NextResponse.json({ ok: true, state: "pending", botUrl: opened.botUrl, message: pendingMsg });
     }
     if (opened.kind === "captcha") {
       return NextResponse.json({ ok: true, state: "captcha", captchaUrl: opened.captchaUrl, message: opened.message });
@@ -64,7 +113,11 @@ export async function GET(req: NextRequest) {
     if (opened.kind === "bind") {
       return NextResponse.json({ ok: true, state: "bind" });
     }
-    return NextResponse.json({ ok: true, state: "error", message: opened.message });
+    return NextResponse.json({
+      ok: true,
+      state: "error",
+      message: "message" in opened ? opened.message : "Tekshirib bo'lmadi",
+    });
   }
 
   // ---------- B) Oddiy yo'l (ega hisobisiz) — login pwa_accounts'da ----------
