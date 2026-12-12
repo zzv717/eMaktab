@@ -1594,7 +1594,7 @@ console.log("\n12) Ega hisoblari: login/parol generatsiyasi va 2FA oqimi");
       appSrc.includes("pending2fa.botUrl"),
   );
   check("UI: holat 8 soniyada tekshiriladi", appSrc.includes("}, 8000);"));
-  check("UI: bind ekrani", appSrc.includes('screen === "bind"') && appSrc.includes("/api/pwa/account/bind"));
+  check("UI: bind ekrani OLIB TASHLANGAN", !appSrc.includes('screen === "bind"') && !appSrc.includes("/api/pwa/account/bind"));
   check("UI: ega hisobi orqali kirish route'i", appSrc.includes("/api/pwa/account/login"));
 
   // 12.12 Migratsiya: user_accounts jadvali
@@ -1755,14 +1755,18 @@ console.log("\n16) 2FA zanjiri va bind oqimi");
     "bind: avto-bog'lash (ega login/paroli eMaktabga sinab ko'riladi)",
     asSrc.includes("export async function openAccountSessionWithPassword"),
   );
-  check("bind: 2FA'da parol to'g'ri → hisob bog'lanadi", asSrc.includes("attachEmaktabCredentials(account.id, account.login, appPassword)"));
-
-  // 🐞 REGRESSIYA: needsBind javobida cookie bo'lmasa bind → "Avval kiring" (401)
-  const loginSrc = readFileSync("src/app/api/pwa/account/login/route.ts", "utf8");
-  const bindBlock = loginSrc.split('opened.kind === "bind"')[1] ?? "";
   check(
-    "bug: needsBind javobida sessiya cookie beriladi",
-    bindBlock.includes("issueSessionCookie(res, bindProfile(v.account))"),
+    "bind: bog'lash shoxobchasi OLIB TASHLANGAN (faqat 2-bo'limda ulanadi)",
+    !asSrc.includes("attachEmaktabCredentials(account.id, account.login, appPassword)"),
+  );
+
+  // ⛔ BOG'LASH EKRANI YO'Q: login route hech qachon needsBind/bind holatini
+  // qaytarmaydi; 2FA/captcha uchun vaqtinchalik cookie esa beriladi.
+  const loginSrc = readFileSync("src/app/api/pwa/account/login/route.ts", "utf8");
+  check("login route: needsBind YO'Q", !loginSrc.includes("needsBind"));
+  check(
+    "login route: 2FA/captcha uchun vaqtinchalik cookie beriladi",
+    loginSrc.includes("issueSessionCookie(res, bindProfile(v.account))"),
   );
   check("bug: bind route 'Avval kiring' faqat sessiya yo'qda", readFileSync("src/app/api/pwa/account/bind/route.ts", "utf8").includes("Avval kiring"));
 
@@ -1774,10 +1778,14 @@ console.log("\n16) 2FA zanjiri va bind oqimi");
   );
   check("2fa: tasdiqlangach 'confirmed' bayrog'i", statusSrc.includes("confirmed: true"));
 
-  // UI: bind'ni o'tkazib yuborish
+  // UI: bog'lash ekrani va «Keyinroq» tugmasi YO'Q
   const appSrc = readFileSync("src/app/app/app-client.tsx", "utf8");
-  check("UI: «Keyinroq — menyuga o'tish» tugmasi", /Keyinroq — menyuga o&?apos;?tish/.test(appSrc));
-  check("UI: o'tkazib yuborish eslab qolinadi", appSrc.includes("pwa_bind_skipped"));
+  check("UI: «Keyinroq — menyuga o'tish» tugmasi YO'Q", !/Keyinroq — menyuga/.test(appSrc));
+  check("UI: pwa_bind_skipped qolmagan", !appSrc.includes("pwa_bind_skipped"));
+  check(
+    "UI: bind ekranining sarlavhasi/tugmasi YO'Q",
+    !appSrc.includes("eMaktab hisobini bog'lash (ixtiyoriy)") && !appSrc.includes("🔗 Bog‘lash"),
+  );
   check("UI: 'Avval kiring' xatosi ko'rsatilmaydi (o'z xatosi bilan)", !appSrc.includes('"Avval kiring"'));
 }
 
@@ -1832,6 +1840,62 @@ console.log("\n18) Oddiy ro'yxat oqimi");
     /me\.profile\.activationOnly[\s\S]{0,120}setView\("activate"\)/.test(appSrc),
   );
   check("UI: panelda 2 ta bo'lim (o'quvchi + ota-ona)", readFileSync("src/app/app/ActivationPanel.tsx", "utf8").includes('["student", "parent"]'));
+}
+
+// --- 19) ⛔ «eMaktab hisobini bog'lash» ekrani BUTUNLAY olib tashlangan ---
+console.log("\n19) Bog'lash ekrani yo'q — owner login/parol bilan kirish");
+{
+  const loginSrc = readFileSync("src/app/api/pwa/account/login/route.ts", "utf8");
+  const asSrc = readFileSync("src/lib/account-session.ts", "utf8");
+  const appSrc = readFileSync("src/app/app/app-client.tsx", "utf8");
+
+  // 19.1 Route hech qachon needsBind qaytarmaydi
+  check("login route: needsBind javobi YO'Q", !loginSrc.includes("needsBind"));
+
+  // 19.2 bind tarmog'i umuman yo'q
+  check("login route: bind shoxobchasi YO'Q", !loginSrc.includes('opened.kind === "bind"'));
+  check("login route: invalid/error → 401 aniq xabar", /status: 401/.test(loginSrc));
+
+  // 19.3 account-session bind natijasini qaytarmaydi
+  check(
+    "sessiya: hech qayerda { kind: \"bind\" } qaytmaydi",
+    !/kind:\s*"bind"/.test(asSrc),
+  );
+
+  // 19.4 Eski (bog'lanmagan) hisob ham darhol kiradi → activationOnly, scope full
+  check(
+    "sessiya: eski bog'lanmagan hisob avtomatik ro'yxat rejimiga o'tadi",
+    /const legacyRow = await activeAccountByLogin\(account\.login\)[\s\S]{0,600}activationOnly: true[\s\S]{0,80}scope: "full"/.test(asSrc),
+  );
+
+  // 19.5 UI: bind ekraniga o'tish yo'q
+  check("UI: setScreen(\"bind\") YO'Q", !appSrc.includes('setScreen("bind")'));
+  check("UI: /api/pwa/account/bind chaqirilmaydi", !appSrc.includes("/api/pwa/account/bind"));
+  check("UI: needsBind ishlatilmaydi", !appSrc.includes("needsBind"));
+  check("UI: doBind qolmagan", !appSrc.includes("doBind"));
+
+  // 19.6 Eski to'g'ridan-to'g'ri /api/pwa/login oqimi olib tashlangan
+  check("UI: eski /api/pwa/login oqimi YO'Q", !appSrc.includes('"/api/pwa/login"'));
+
+  // 19.7 Owner login/parol yagona kirish yo'li
+  check("UI: owner kirishi /api/pwa/account/login orqali", appSrc.includes("/api/pwa/account/login"));
+  check(
+    "UI: xato bo'lsa «Login yoki parol xato» ko'rsatiladi",
+    appSrc.includes("Login yoki parol xato"),
+  );
+
+  // 19.8 Ichkariga kirgach 2 bo'limli oqim ochiladi
+  check(
+    "UI: kirgach faollashtirish paneli (2 bo'lim) ochiladi",
+    /activationOnly[\s\S]{0,160}setView\("activate"\)/.test(appSrc),
+  );
+
+  const panelSrc = readFileSync("src/app/app/ActivationPanel.tsx", "utf8");
+  check("panel: o'quvchi va ota-ona bo'limlari bor", panelSrc.includes('"student"') && panelSrc.includes('"parent"'));
+  check(
+    "panel: eMaktabga ulash faqat login/parol qo'shishda",
+    panelSrc.includes("verify") || panelSrc.includes("save"),
+  );
 }
 
 console.log(`\nNatija: ${passed} o'tdi, ${failed} yiqildi`);

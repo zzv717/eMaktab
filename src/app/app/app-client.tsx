@@ -37,7 +37,7 @@ type Profile = {
   activationOnly?: boolean;
   scope?: "full" | "bind";
 };
-type Screen = "boot" | "login" | "setup" | "home" | "bind" | "confirm";
+type Screen = "boot" | "login" | "setup" | "home" | "confirm";
 type View =
   | "home"
   | "grades"
@@ -74,13 +74,6 @@ export default function AppClient() {
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
 
-  // 🔗 Ega hisobiga eMaktab login/parolini bog'lash (bir marta)
-  // Ataylab bo'sh qoldirilsa ham 2 tugmali menyuga o'tish mumkin.
-  const [bindOptional, setBindOptional] = useState(false);
-  const [bindLogin, setBindLogin] = useState("");
-  const [bindPassword, setBindPassword] = useState("");
-  const [bindProblem, setBindProblem] = useState("");
-
   // 🔐 Tasdiqlash (2FA) oynasi — rasmiy @emaktab_auth_bot
   const [pending2fa, setPending2fa] = useState<{ botUrl: string; message: string } | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
@@ -116,10 +109,9 @@ export default function AppClient() {
         return;
       }
       if (me.profile.scope === "bind") {
-        const skipped = localStorage.getItem("pwa_bind_skipped") === "1";
-        setBindProblem("");
-        setScreen(skipped ? "home" : "bind");
-        if (skipped) setView("home");
+        // Eski sessiya bind holatida qolgan bo'lsa — bog'lash ekranini
+        // ko'rsatmaymiz, kirish oynasiga qaytaramiz (ega talabi).
+        setScreen("login");
         return;
       }
       setScreen("home");
@@ -148,10 +140,13 @@ export default function AppClient() {
   }, [refresh]);
 
   // ---------------------------------------------------------------- Kirish
-  // 1) Avval EGA yaratgan hisob sifatida tekshiramiz (login+parol serverda yaratilgan).
-  // 2) Topilmasa — oddiy eMaktab login/parol bilan (eski yo'l saqlanadi).
-  // 3) Ega hisobi eMaktab hisobiga bog'lanmagan bo'lsa — "bind" (bir marta kiritish).
-  // 4) eMaktab tasdiqlash (2FA) so'rasa — "confirm" oynasi (rasmiy bot + avtomatik kutish).
+  // FAQAT ega yaratgan hisob: login/parol tekshiriladi.
+  //   • to'g'ri → ichkariga (2 bo'limli ro'yxat oqimi)
+  //   • xato   → «Login yoki parol xato»
+  // ⛔ «eMaktab hisobini bog'lash» ekrani YO'Q, to'g'ridan-to'g'ri eMaktab
+  //    login/parol bilan kirish ham YO'Q. eMaktabga ulash faqat o'quvchi/
+  //    ota-ona login-parolini qo'shganda (2-bo'lim panelida) kerak.
+  // eMaktab tasdiqlash (2FA) so'rasa — "confirm" oynasi (rasmiy bot + kutish).
   const doPasswordLogin = async () => {
     setBusy(true);
     setError("");
@@ -161,7 +156,6 @@ export default function AppClient() {
         error?: string;
         profile?: Profile;
         hasPasskey?: boolean;
-        needsBind?: boolean;
         needs2fa?: boolean;
         needsCaptcha?: boolean;
         botUrl?: string;
@@ -199,75 +193,10 @@ export default function AppClient() {
         return;
       }
 
-      if (r.ok && r.needsBind) {
-        setBindProblem(r.emaktabProblem ?? "");
-        setBindLogin(r.emaktabProblem ? "" : login.trim());
-        setBindPassword("");
-        setScreen("bind");
-        return;
-      }
-
-      // Ega hisobi emas — oddiy eMaktab login/parol (eski oqim).
-      const legacy = await api<{
-        ok: boolean;
-        error?: string;
-        profile?: Profile;
-        hasPasskey?: boolean;
-        needs2fa?: boolean;
-        botUrl?: string;
-        message?: string;
-      }>("/api/pwa/login", { login: login.trim(), password });
-      if (!legacy.ok || !legacy.profile) {
-        if (legacy.needs2fa) {
-          setPending2fa({ botUrl: legacy.botUrl ?? CONFIRM_BOT_URL, message: legacy.message ?? "" });
-          setScreen("confirm");
-          return;
-        }
-        setError(legacy.error ?? "Login yoki parol noto'g'ri");
-        return;
-      }
-      localStorage.setItem("pwa_last_login", legacy.profile.login);
-      setPassword("");
-      setProfile(legacy.profile);
-      setHasPasskey(Boolean(legacy.hasPasskey));
-      setScreen(legacy.hasPasskey ? "home" : "setup");
-    } catch {
-      setError("Tarmoq xatosi — qaytadan urinib ko'ring");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  /** Ega hisobiga eMaktab login/parolini bog'lash (bir marta). */
-  const doBind = async () => {
-    setBusy(true);
-    setError("");
-    try {
-      const r = await api<{
-        ok: boolean;
-        error?: string;
-        profile?: Profile;
-        needs2fa?: boolean;
-        botUrl?: string;
-      }>("/api/pwa/account/bind", { login: bindLogin.trim(), password: bindPassword });
-      if (r.ok && r.profile) {
-        try {
-          localStorage.removeItem("pwa_bind_skipped");
-        } catch {
-          /* ignore */
-        }
-        setBindPassword("");
-        setProfile(r.profile);
-        setScreen("home");
-        setView(r.profile.activationOnly ? "activate" : "home");
-        return;
-      }
-      if (r.needs2fa) {
-        setPending2fa({ botUrl: r.botUrl ?? CONFIRM_BOT_URL, message: r.error ?? "" });
-        setScreen("confirm");
-        return;
-      }
-      setError(r.error ?? "Bog'lab bo'lmadi");
+      // ⛔ Faqat owner yaratgan hisob (egasi talabi).
+      // To'g'ridan-to'g'ri eMaktab login/parol bilan kirish yo'q — u 2FA va
+      // bog'lash so'rardi. Login/parol to'g'ri bo'lmasa — aniq xato.
+      setError("Login yoki parol xato");
     } catch {
       setError("Tarmoq xatosi — qaytadan urinib ko'ring");
     } finally {
@@ -572,75 +501,6 @@ export default function AppClient() {
               )}
             </>
           )}
-        </section>
-      )}
-
-      {/* -------- 🔗 EMAKTAB HISOBINI BOG'LASH (ega hisobi, bir marta) -------- */}
-      {screen === "bind" && (
-        <section className={card}>
-          <h2 className="text-lg font-semibold text-slate-900">
-            {bindOptional ? "eMaktab hisobini bog'lash (ixtiyoriy)" : "eMaktab hisobini bog'lash"}
-          </h2>
-          <p className="mt-1 text-sm text-slate-500">
-            {bindOptional
-              ? "Sinf ro'yxati va baholarni ko'rish uchun eMaktab login/parolingizni bir marta kiriting. Hozircha kerak bo'lmasa — pastdagi «Keyinroq» tugmasini bosing."
-              : "Bir marta eMaktab login va parolingizni kiriting. Keyingi safar ilovaga faqat ega bergan login/parol bilan kirasiz — boshqa hech narsa yozmaysiz."}
-          </p>
-          {bindProblem && (
-            <p className="mt-3 rounded-2xl bg-amber-50 p-3 text-xs text-amber-800">⚠️ {bindProblem}</p>
-          )}
-
-          <div className="mt-4 space-y-3">
-            <input
-              className={input}
-              placeholder="eMaktab login"
-              autoCapitalize="none"
-              autoCorrect="off"
-              value={bindLogin}
-              onChange={(e) => setBindLogin(e.target.value)}
-              disabled={busy}
-            />
-            <input
-              className={input}
-              type="password"
-              placeholder="eMaktab parol"
-              value={bindPassword}
-              onChange={(e) => setBindPassword(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && bindLogin && bindPassword && !busy) void doBind();
-              }}
-              disabled={busy}
-            />
-            <button
-              className={btnPrimary}
-              disabled={busy || !bindLogin || !bindPassword}
-              onClick={() => void doBind()}
-            >
-              {busy ? "⏳ Tekshirilmoqda…" : "🔗 Bog‘lash"}
-            </button>
-          </div>
-          <p className="mt-4 text-xs text-slate-400">
-            Parol shifrlab saqlanadi (AES-256-GCM) va hech qachon ko&apos;rsatilmaydi.
-          </p>
-
-          {/* O'tkazib yuborish — 2 tugmali menyuga o'tish (faollashtirish darhol mumkin) */}
-          <button
-            className="mt-3 w-full rounded-2xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600"
-            onClick={() => {
-              // Eslab qolamiz — keyingi yangilanishda yana majburlanmaydi.
-              try {
-                localStorage.setItem("pwa_bind_skipped", "1");
-              } catch {
-                /* localStorage yo'q — muhim emas */
-              }
-              setBindProblem("");
-              setError("");
-              setScreen("home");
-              setView(profile?.activationOnly ? "activate" : "home");
-            }}
-          >
-            ⏭ Keyinroq — menyuga o&apos;tish
-          </button>
         </section>
       )}
 

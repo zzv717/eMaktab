@@ -4,8 +4,10 @@
 //   1) Hisob tekshiriladi (user_accounts, parol AES-256-GCM bilan shifrlangan).
 //   2) Ega eMaktab hisobini bog'lagan bo'lsa — sessiya ochiladi
 //      (odam hech narsa kiritmaydi, faqat 2 ta tugmani ko'radi).
-//   3) Bog'lanmagan bo'lsa — "bind" sessiya: odam bir marta eMaktab
-//      login/parolini kiritadi va u shifrlab saqlanadi.
+//   3) Bog'lanmagan bo'lsa — «bog'lash» ekrani KO'RSATILMAYDI (egasi talabi):
+//      login/parol to'g'ri bo'lsa odam darhol ichkariga kiradi va 2 bo'limli
+//      ro'yxat oqimini ko'radi; parol xato bo'lsa «Login yoki parol xato».
+//      eMaktabga ulash faqat o'quvchi/ota-ona login-parolini qo'shganda kerak.
 import { NextRequest, NextResponse } from "next/server";
 import { issueSessionCookie, type PwaProfile } from "@/lib/pwa";
 import { verifyAccount } from "@/lib/user-accounts";
@@ -36,8 +38,8 @@ function bindProfile(account: {
     accountId: account.id,
     accountLogin: account.login,
     activationOnly: account.activationOnly,
-    // bind = ma'lumot panellari yopiq, lekin /api/pwa/account/bind uchun
-    // sessiya ANIQ kerak (aks holda "Avval kiring" 401 chiqadi).
+    // scope: "bind" = ma'lumot panellari yopiq, faqat 2FA/captcha holatini
+    // tekshirish uchun vaqtinchalik sessiya (bind EKRANI endi yo'q).
     scope: "bind",
   };
 }
@@ -75,13 +77,6 @@ export async function POST(req: NextRequest) {
     issueSessionCookie(res, opened.profile);
     return res;
   }
-  if (opened.kind === "bind") {
-    // ⚠️ MUHIM: cookie berilmasa keyingi /api/pwa/account/bind "Avval kiring" (401)
-    // qaytaradi va odam eMaktab login/parolini hech qachon bog'lay olmaydi.
-    const res = NextResponse.json({ ok: true, needsBind: true });
-    issueSessionCookie(res, bindProfile(v.account));
-    return res;
-  }
   if (opened.kind === "2fa") {
     const res = NextResponse.json({
       ok: true,
@@ -105,15 +100,12 @@ export async function POST(req: NextRequest) {
     issueSessionCookie(res, bindProfile(v.account));
     return res;
   }
-  // invalid | error | none — hisob kirishga yaroqli, lekin eMaktab hisobi ishlamayapti.
-  const problem = "message" in opened ? opened.message : "";
-  const res = NextResponse.json({
-    ok: true,
-    needsBind: true,
-    emaktabProblem: problem,
-    account: { id: v.account.id, login: v.account.login },
-  });
-  // ⚠️ Cookie majburiy — aks holda bind route "Avval kiring" (401) beradi.
-  issueSessionCookie(res, bindProfile(v.account));
-  return res;
+  // invalid | error | none — kirish amalga oshmadi, aniq sabab qaytaramiz.
+  return NextResponse.json(
+    {
+      ok: false,
+      error: "message" in opened ? opened.message : "Login yoki parol xato",
+    },
+    { status: 401 },
+  );
 }
